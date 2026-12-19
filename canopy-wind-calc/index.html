@@ -573,11 +573,18 @@ const EXP = {
 };
 function Kz(z, exp){ const e=EXP[exp]||EXP.C; return e.coef*Math.pow(Math.max(z, 15)/e.zg, 2/e.alpha); }
 function computeWind(d){
-  const kz = Kz(d.hc, d.exp);
+  // [R13-C3] Velocity pressure height. The attached-canopy C&C provision takes q at the mean roof
+  // height h of the BUILDING the canopy is attached to (SEI "Just the FAQs", STRUCTURE, Apr 2022, on
+  // Eq. 30.11-1 of ASCE 7-16; the provision is Sec. 30.9 in ASCE 7-22). The earlier version used the
+  // canopy height hc, so the building-height inputs had no effect and q was low whenever h > 15 ft
+  // (about 13% low at h = 30 ft, 25% low at h = 60 ft, Exposure C). h is not taken below hc.
+  // PE REVIEW: confirm the Sec. 30.9 wording for the adopted edition, and the h > 60 ft figure.
+  const zq = Math.max(d.h||0, d.hc||0);
+  const kz = Kz(zq, d.exp);
   const qz = 0.00256 * kz * d.Kzt * d.Ke * d.V * d.V;
   const pUp = qz * d.Kd * d.gcpUp * d.eps * d.Iw;
   const pLo = qz * d.Kd * d.gcpLo * d.eps * d.Iw;
-  return {kz, qz, pUp, pLo};
+  return {kz, qz, pUp, pLo, zq};
 }
 
 function beamMV(w, L, spans){
@@ -623,6 +630,15 @@ function computeAll(d){
   const Rv = Math.max(q_down, q_up) * tribArea;             // lb vertical reaction per arm
   const axial = (Rv/1000) / Math.cos(d.s_angle*Math.PI/180);// kip
   const Fc = axial / d.s_sec.A;
+  // [R13-C1] Both load cases act on the arm at different times, so both are checked: tension under
+  // D + 0.6W(down) and compression (column buckling) under 0.6W(up) - 0.6D whenever there is net
+  // uplift. The earlier version checked only the case with the larger reaction; with gravity
+  // "governing" by any margin the buckling check was skipped even though the buckling allowable can
+  // be a small fraction of the tension allowable.
+  const hasUplift = q_up > 0;
+  const axialT = (q_down * tribArea / 1000) / Math.cos(d.s_angle*Math.PI/180);                  // kip tension
+  const axialC = (Math.max(q_up, 0) * tribArea / 1000) / Math.cos(d.s_angle*Math.PI/180);       // kip compression
+  const FtT = axialT / d.s_sec.A, FcC = axialC / d.s_sec.A;                                      // ksi
   const weakI = d.s_sec.Iy ? Math.min(d.s_sec.I, d.s_sec.Iy) : d.s_sec.I;
   const slender = Math.sqrt(weakI / d.s_sec.A);
   const KLr = slender > 0 ? (1.0 * d.s_len * 12) / slender : 0;
@@ -633,17 +649,23 @@ function computeAll(d){
   const Cc = 0.41*Bc/Dc;
   const Fcr = KLr <= Cc ? (Bc - Dc*KLr) : (Math.PI*Math.PI*Ey/(KLr*KLr));
   const Fca = Fcr/1.65;
-  const strut = {tribArea, q_down, q_up, qGov:Math.max(q_down,q_up), Rv:Rv/1000, axial, Fc, isCompression, KLr, Bc, Dc, Cc, Fcr, Fca};
+  const strut = {tribArea, q_down, q_up, qGov:Math.max(q_down,q_up), Rv:Rv/1000, axial, Fc, isCompression, KLr, Bc, Dc, Cc, Fcr, Fca,
+    hasUplift, axialT, axialC, FtT, FcC};
 
   const Ab = Math.PI/4 * d.c1_d * d.c1_d;
   const Rn = 0.45 * d.c1_fbu * Ab;
   const Rt = 0.75 * d.c1_fbu * Ab;
   
   // Track continuous structural vector translations
-  const dynamicTensionPullout = isCompression ? Math.abs(strut.axial * 1000 * Math.sin(d.s_angle * Math.PI / 180)) : 0;
+  // [R13-C2] The uplift (tension / pull-out) demands below used to be reported only when uplift
+  // exceeded the gravity case (isCompression); otherwise they printed as "—" and passed. Net uplift
+  // loads these connections whenever it exists, whichever case has the larger reaction.
+  const dynamicTensionPullout = hasUplift ? Math.abs(axialC * 1000 * Math.sin(d.s_angle * Math.PI / 180)) : 0;
 
-  const c1 = {Ab, Rn, Rt, Vallow:Rn/d.c1_omega, Tallow:Rt/d.c1_omega, Vdem:Math.abs(strut.axial)*1000, Tdem: dynamicTensionPullout};
-  const c2 = {Vallow:d.c2_V, Tallow:d.c2_T, Vdem:Math.abs(vert.Vmax)*1000, Tdem: isCompression ? Math.abs(vert.Vuplift)*1000 : 0};
+  // [R13-C5] blank / zero safety factor -> no allowable (capacity 0, reads [CHECK]) instead of Infinity
+  const om1 = d.c1_omega > 0 ? d.c1_omega : Infinity;
+  const c1 = {Ab, Rn, Rt, Vallow:Rn/om1, Tallow:Rt/om1, Vdem:Math.abs(strut.axial)*1000, Tdem: dynamicTensionPullout};
+  const c2 = {Vallow:d.c2_V, Tallow:d.c2_T, Vdem:Math.abs(vert.Vmax)*1000, Tdem: vert.qMinus < 0 ? Math.abs(vert.Vuplift)*1000 : 0};
 
   // ---- CANTILEVER (no-arm) back anchorage ----
   const P = d.depth_in/12;                                   // projection (ft)
@@ -670,9 +692,15 @@ function computeAll(d){
   } else {
     // Angled wall bracket resolves the arm axial: shear = N*cos(theta), pull-out = N*sin(theta), per anchor.
     const theta = d.s_angle*Math.PI/180;
-    c3 = {Vallow:d.c3_V, Tallow:d.c3_T,
-      Vdem: Math.abs(strut.axial)*1000*Math.cos(theta)/Math.max(1,d.c3_n),
-      Tdem: Math.abs(strut.axial)*1000*Math.sin(theta)/Math.max(1,d.c3_n)};
+    // [R13-C4] strut.axial is the force in ONE arm, so it is shared only by the anchors of ONE wall
+    // bracket. It used to be divided by "n anchors" (c3_n) alone, whose help text says "total number
+    // of back anchors"; entering the total, or changing only "Bolts per wall bracket", understated
+    // the per-anchor demand. The divisor is now the smaller of the two entries (never more anchors
+    // than one bracket has).
+    const nBr = Math.max(1, Math.min(Math.round(d.c3_n)||1, Math.round(d.bolts_bracket)||1));
+    c3 = {Vallow:d.c3_V, Tallow:d.c3_T, nUsed:nBr,
+      Vdem: Math.abs(strut.axial)*1000*Math.cos(theta)/nBr,
+      Tdem: Math.abs(strut.axial)*1000*Math.sin(theta)/nBr};
   }
 
   return {wind, vert, horiz, strut, canti, c1, c2, c3};
@@ -1014,10 +1042,10 @@ function render(){
       <tr><td class="lbl">Ratio solid/gross area</td><td class="sym">&epsilon;</td><td class="eq">=</td><td class="val">${num(d.eps*100,0)}</td><td class="unit">%</td></tr>
       <tr><td class="lbl">Topography factor</td><td class="sym">K<sub>zt</sub></td><td class="eq">=</td><td class="val">${num(d.Kzt,2)}</td><td class="unit"></td></tr>
     </table>
-    <p style="font-family:var(--font-mono);font-size:9.5pt;">Peak velocity pressure at height z: &nbsp; q<sub>z</sub> = 0.00256 · K<sub>z</sub> · K<sub>zt</sub> · K<sub>e</sub> · V²</p>
+    <p style="font-family:var(--font-mono);font-size:9.5pt;">Velocity pressure at building mean roof height h (not less than h<sub>c</sub>): &nbsp; q<sub>z</sub> = 0.00256 · K<sub>z</sub> · K<sub>zt</sub> · K<sub>e</sub> · V²</p>
     <table class="calc-table">
       <thead><tr><th>z (ft)</th><th>K<sub>z</sub> (Table 26.10-1)</th><th>q<sub>z</sub> (psf)</th></tr></thead>
-      <tbody><tr><td>${num(d.hc,1)}</td><td>${num(w.kz,2)}</td><td>${num(w.qz,2)}</td></tr></tbody>
+      <tbody><tr><td>${num(w.zq,1)}</td><td>${num(w.kz,2)}</td><td>${num(w.qz,2)}</td></tr></tbody>
     </table>
     <h4 style="color:var(--green);">Pressures and forces</h4>
     <p style="font-family:var(--font-mono);font-size:9.5pt;">Net pressure: &nbsp; p = q<sub>z</sub> · K<sub>d</sub> · (GC<sub>p</sub>) · &epsilon; · I<sub>w</sub></p>
@@ -1049,13 +1077,16 @@ function render(){
         <tr><td class="l">D + 0.6W (down)</td><td class="v">${num(m.q_down,1)}</td><td class="u">psf</td></tr>
         <tr><td class="l">0.6W − 0.6D (uplift)</td><td class="v">${num(m.q_up,1)}</td><td class="u">psf</td></tr>
         <tr class="hl"><td class="l">Vert. reaction R<sub>v</sub> (gov)</td><td class="v">${num(m.Rv,3)}</td><td class="u">kip</td></tr>
-        <tr class="hl"><td class="l">Axial (R<sub>v</sub>/cos α)</td><td class="v">${num(m.axial,2)}</td><td class="u">kip</td></tr>`;
-      if(!m.isCompression){
-        checks=checkLine(`F<sub>t</sub> = N/A = ${num(m.Fc,1)} <span style="color:#b1322a;">(tension)</span>`, m.Fc, 'ksi', allowFb, 'ksi', num(m.Fc,1), `0.75 F<sub>ty</sub> = ${num(allowFb,1)}`);
-      } else {
+        <tr class="hl"><td class="l">Axial tension, D + 0.6W↓ (R<sub>v</sub>/cos α)</td><td class="v">${num(m.axialT,2)}</td><td class="u">kip</td></tr>
+        <tr class="hl"><td class="l">Axial compression, 0.6W↑ − 0.6D</td><td class="v">${num(m.axialC,2)}</td><td class="u">kip</td></tr>`;
+      // [R13-C1] tension is always checked; compression / buckling is checked whenever net uplift exists
+      checks=checkLine(`F<sub>t</sub> = N/A = ${num(m.FtT,1)} <span style="color:#b1322a;">(tension, D + 0.6W↓)</span>`, m.FtT, 'ksi', allowFb, 'ksi', num(m.FtT,1), `0.75 F<sub>ty</sub> = ${num(allowFb,1)}`);
+      if(m.hasUplift){
         const govAllow = Math.min(allowFb, m.Fca);
-        checks=checkLine(`F<sub>c</sub> = N/A = ${num(m.Fc,1)} <span style="color:#b1322a;">(compression)</span>`, m.Fc, 'ksi', govAllow, 'ksi', num(m.Fc,1), `min(0.75F<sub>cy</sub>=${num(allowFb,1)}, F<sub>ca</sub>=${num(m.Fca,1)}) = ${num(govAllow,1)}`);
+        checks+=checkLine(`F<sub>c</sub> = N/A = ${num(m.FcC,1)} <span style="color:#b1322a;">(compression, 0.6W↑ − 0.6D)</span>`, m.FcC, 'ksi', govAllow, 'ksi', num(m.FcC,1), `min(0.75F<sub>cy</sub>=${num(allowFb,1)}, F<sub>ca</sub>=${num(m.Fca,1)}) = ${num(govAllow,1)}`);
         checks+=`<div class="note">ADM-I Ch. E column buckling (K=1, weak axis): KL/r=${num(m.KLr,0)}, C<sub>c</sub>=${num(m.Cc,0)}, B<sub>c</sub>=${num(m.Bc,1)}, D<sub>c</sub>=${num(m.Dc,3)} → F<sub>cr</sub>=${num(m.Fcr,1)} ksi, F<sub>ca</sub>=F<sub>cr</sub>/1.65=${num(m.Fca,1)} ksi (${m.KLr>m.Cc?'elastic / Euler':'inelastic'} range). Buckling ${m.Fca<allowFb?'<strong>governs</strong>':'does not govern'}.</div>`;
+      } else {
+        checks+=`<div class="note">No net uplift (0.6W↑ − 0.6D ≤ 0): the arm does not go into compression in this model.</div>`;
       }
     } else {
       loadRows=`
@@ -1137,7 +1168,7 @@ function render(){
   const c1=R.c1, c2=R.c2, c3=R.c3;
   const p6=`<div class="report-page">
     <h3 style="margin-top:0;">1.3. Connection design</h3>
-    ${R.strut.isCompression ? `<div class="note" style="color:var(--warn);border-left:3px solid var(--warn);padding-left:0.5rem;">⚠ Net uplift governs — the gutter bracket (1.3.1) and gutter-to-wall (1.3.2) develop <strong>tension / pull-out</strong>, shown below as screening demands from the uplift reaction. These do NOT include prying or connection eccentricity; verify against the actual bracket detail and substrate pull-out before sealing.</div>` : ''}
+    ${R.strut.hasUplift ? `<div class="note" style="color:var(--warn);border-left:3px solid var(--warn);padding-left:0.5rem;">⚠ Net uplift occurs (0.6W↑ − 0.6D &gt; 0) — the gutter bracket (1.3.1) and gutter-to-wall (1.3.2) develop <strong>tension / pull-out</strong>, shown below as screening demands from the uplift reaction. These do NOT include prying or connection eccentricity; verify against the actual bracket detail and substrate pull-out before sealing.</div>` : ''}
     <h4>1.3.1 — Connection 1: Bracket Bolt (member-to-bracket)</h4>
     <table class="data-grid">
       <tr><td class="lbl">Number of bolts</td><td class="sym">n</td><td class="eq">=</td><td class="val">${num(d.c1_n,0)}</td><td class="unit">piece</td></tr>
@@ -1170,8 +1201,8 @@ function render(){
       <tr><td class="lbl">Min. embedment</td><td class="sym">L</td><td class="eq">=</td><td class="val">${num(d.c3_L,2)}</td><td class="unit">in</td></tr>
       <tr><td class="lbl">Factor (ASD)</td><td class="sym">Ω</td><td class="eq">=</td><td class="val">${num(d.c3_omega,2)}</td><td class="unit"></td></tr>
     </table>
-    ${checkLine('Shear / 1 anchor', c3.Vdem, 'lbs', c3.Vallow, 'lbs', num(c3.Vdem,1), num(c3.Vallow,0))}
-    ${checkLine('Tension / 1 anchor', c3.Tdem, 'lbs', c3.Tallow, 'lbs', num(c3.Tdem,1), num(c3.Tallow,0))}
+    ${checkLine('Shear / 1 anchor'+(c3.nUsed?` (arm force ÷ ${c3.nUsed} per bracket)`:''), c3.Vdem, 'lbs', c3.Vallow, 'lbs', num(c3.Vdem,1), num(c3.Vallow,0))}
+    ${checkLine('Tension / 1 anchor'+(c3.nUsed?` (arm force ÷ ${c3.nUsed} per bracket)`:''), c3.Tdem, 'lbs', c3.Tallow, 'lbs', num(c3.Tdem,1), num(c3.Tallow,0))}
     <p class="note">${d.support_type==='cantilever'
       ? `Direct-bolt cantilever: back gutter fascia anchored to ${esc(d.substrate==='masonry'?'grout-filled CMU':'concrete')} beam with ${R.canti.nSpacing} × ${num(d.c3_d,3)}" wedge bolts @ ${num(d.anchor_spacing,0)}" O.C. (${num(d.c3_L,2)}" embed). Per-anchor demands are the cantilever shear (V=q·P·s) and moment-couple tension (T=M/(j·d)) from §1.2.3. Allowable values editable / from the auto-fill presets — confirm against the anchor's current ICC-ES report.`
       : `Allowable tension/shear per Power-Stud+ SD1 in grout-filled CMU (f'<sub>m</sub>=1500 psi). Values editable per anchor selection. Total wall anchors (angled arms): ${Math.round(d.n_arms)*Math.round(d.bolts_bracket)} = ${Math.round(d.n_arms)} arm bracket(s) × ${Math.round(d.bolts_bracket)}. Support arms are independent of roof sections; back-fascia-to-wall fasteners are a separate connection.`}</p>
@@ -1217,9 +1248,9 @@ const HELP = {
   f_roof:"Solid roof pans = full wind (100%). Open / slatted = reduced wind. Rule of thumb: if water sheds off it, it's solid.",
   f_gcpUp:"Wind pressure coefficient on the TOP of the roof, from ASCE. Leave default unless you have specifics.",
   f_gcpLo:"Wind pressure coefficient on the UNDERSIDE of the roof, from ASCE. Leave default unless you have specifics.",
-  f_h:"Overall building height to the roof (feet).",
+  f_h:"Mean roof height of the building the canopy is attached to (feet). The wind pressure on the canopy is sized at this height.",
   f_he:"Height to the eave (feet).",
-  f_hc:"Height of the canopy above the ground (feet). Used to size the wind pressure.",
+  f_hc:"Height of the canopy above the ground (feet). The wind pressure is sized at the building roof height, or at this height if it is larger.",
   f_dl:"Weight of the canopy itself, spread over its area (psf). Aluminum is light (~2.5\u20135). Don't pad it \u2014 a high dead load hides uplift and is unsafe for the anchors.",
   f_v_trib:"Width of roof this member carries (feet).",
   f_v_len:"Length / span of this member (feet).",
