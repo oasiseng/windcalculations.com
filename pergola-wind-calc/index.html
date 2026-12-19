@@ -595,25 +595,36 @@ function computeAll(d){
   const Wfoot = d.ft_W*d.ft_L*d.ft_D*d.ft_den;             // lb
   const Wstr  = (d.dl*roofArea)/nPost;                     // structure dead share per post (lb)
   // Classical (nominal, unfactored) factor of safety - what a plan reviewer expects, target >= 1.5
-  const M_OT_n = Vpost*d.p_ht;                             // lb-ft  nominal overturning (full W per post)
-  const M_R_n  = (Wfoot + Wstr)*(d.ft_W/2);                // lb-ft  nominal resisting (full D)
+  // [R13-P2] The lateral force and the roof uplift come from the same wind, so the weight that
+  // stabilises the footing is the dead weight LESS the concurrent wind uplift on this post (the
+  // tool's own P_Wup = |p_up| x tributary area). Overturning and sliding used the full dead weight
+  // with no uplift, which overstated both factors of safety. The overturning arm is also taken to
+  // the footing base (post height + footing depth), the same pivot the resisting arm ft_W/2 uses.
+  // Passive soil resistance on the footing sides is not counted - PE REVIEW (see report note).
+  const armOT  = d.p_ht + d.ft_D;                          // ft, lateral force to footing base
+  const Nnet_n = Math.max(Wfoot + Wstr - P_Wup, 0);        // lb  dead weight less concurrent wind uplift (nominal)
+  const M_OT_n = Vpost*armOT;                              // lb-ft  nominal overturning (full W per post)
+  const M_R_n  = Nnet_n*(d.ft_W/2);                        // lb-ft  nominal resisting (D - W uplift)
   const FS_OT  = M_OT_n>0 ? M_R_n/M_OT_n : 99;             // nominal FS (target >= 1.5)
-  const Vres_n = d.ft_mu*(Wfoot+Wstr);                     // lb  nominal friction resistance
+  const Vres_n = d.ft_mu*Nnet_n;                           // lb  nominal friction resistance (D - W uplift)
   const FS_sl  = Vpost>0 ? Vres_n/Vpost : 99;              // nominal sliding FS (target >= 1.5)
-  // ASD strength-level check (0.6D resisting vs 0.6W demand) shown alongside for transparency
+  // ASD strength-level check (0.6D + 0.6W: resisting 0.6D less 0.6W uplift vs 0.6W lateral)
   const M_OT  = 0.6*M_OT_n;                                // lb-ft (0.6W)
-  const M_R   = 0.6*M_R_n;                                 // lb-ft (0.6D)
+  const M_R   = Math.max(0.6*(Wfoot + Wstr) - 0.6*P_Wup, 0)*(d.ft_W/2);  // lb-ft (0.6D - 0.6W uplift)
   const upliftNet = Math.max(N_tens,0);                     // lb net uplift (0.6W−0.6D) on post/footing
   const uplift_nom = Math.max(P_Wup - (P_D + P_Lr), 0);     // lb nominal net uplift per post (W − D)
   const FS_up = uplift_nom>0 ? (Wfoot + Wstr)/uplift_nom : 99;  // footing+structure weight vs uplift (target >= 1.5)
-  const footing = {Wfoot,Wstr,M_OT_n,M_R_n,M_OT,M_R,FS_OT,Vres_n,FS_sl,upliftNet,uplift_nom,FS_up};
+  const footing = {Wfoot,Wstr,M_OT_n,M_R_n,M_OT,M_R,FS_OT,Vres_n,FS_sl,upliftNet,uplift_nom,FS_up,armOT,Nnet_n,P_Wup};
 
   // --- Connections ---
   // C1: beam-to-post bolts — shear = beam reaction (both beams), through 4 bolts
   const Ab=Math.PI/4*d.c1_d*d.c1_d;
   const Rn=0.45*d.c1_fbu*Ab, Rt=0.75*d.c1_fbu*Ab;
   const c1Vdem = beam.React*1000*nB/Math.max(1,d.c1_n);     // lb/bolt (both beams sum reaction)
-  const c1 = {Ab,Rn,Rt,Vallow:Rn/d.c1_omega,Tallow:Rt/d.c1_omega,Vdem:c1Vdem,Tdem:0};
+  // [R13-P5] A blank or zero safety factor used to give an allowable of Infinity ("[Satisfactory]").
+  // Without a valid safety factor there is no allowable: the capacity is taken as 0 so the line reads [CHECK].
+  const om1 = d.c1_omega>0 ? d.c1_omega : Infinity;
+  const c1 = {Ab,Rn,Rt,Vallow:Rn/om1,Tallow:Rt/om1,Vdem:c1Vdem,Tdem:0};
 
   // C2: purlin-to-beam Tek — shear=purlin reaction; tension=uplift withdrawal
   const purlReact = Math.max(rafter.qPlus,Math.abs(rafter.qMinus))*d.r_span/2; // lb (governing)
@@ -622,16 +633,19 @@ function computeAll(d){
 
   // C3: post base anchors — shear from base shear, tension from overturning + net uplift
   const sIn=d.p_s, nTens=Math.max(1,Math.floor(d.c3_n/2));
-  // Freestanding: the base overturning MOMENT is resisted by the embedded footing (see 4.4),
-  // NOT by prying these surface anchors over the small plate gage. Surface anchors carry base
-  // SHEAR + net direct UPLIFT only (column-scale forces). The couple value is kept for reference
-  // in case the base is detailed instead as a fixed moment plate bolted to a slab (then ACI 318 Ch.17).
-  const T_couple = sIn>0 ? (0.6*Mpost_lbin)/(sIn*nTens) : 0; // lb/anchor IF base were a fixed moment plate
+  // [R13-P1] The post is checked above as a cantilever with a fixed base (moment Mpost at the base,
+  // K = 2.1). That base moment has to pass from the post through this plate and its anchors before
+  // the footing can resist it - there is no other path for a surface-mounted plate - so the tension
+  // anchors carry the couple M/(s*n_t) in addition to the net direct uplift. The earlier version
+  // checked net direct uplift only and showed the couple as a reference value in a note.
+  // If the post is embedded in the footing instead, the plate and anchors are not the moment path
+  // and this check does not apply (PE REVIEW). Prying and ACI 318 Ch. 17 breakout are not included.
+  const T_couple = sIn>0 ? (0.6*Mpost_lbin)/(sIn*nTens) : (Mpost_lbin>0 ? Infinity : 0); // lb/anchor, base-moment couple (0.6W)
   const T_up = upliftNet/Math.max(1,d.c3_n);                 // lb/anchor from net direct uplift
   const c3 = {Vallow:d.c3_V,Tallow:d.c3_T,
     Vdem:(0.6*Vpost)/Math.max(1,d.c3_n),
-    Tdem:Math.max(T_up,0),
-    T_couple, T_up,
+    Tdem:Math.max(T_up,0) + T_couple,
+    T_couple, T_up, nTens,
     inter:0};
   c3.inter = (c3.Tdem/Math.max(1,c3.Tallow)) + (c3.Vdem/Math.max(1,c3.Vallow));
 
@@ -640,7 +654,7 @@ function computeAll(d){
   const postB = d.p_sec.B||6;                              // in, post width
   const armUp = Math.max(d.p_s/2 - postB/2, 0);            // in, tension anchor distance outside post wall
   const beff  = Math.max(d.bp_B/2, 1);                     // in, effective plate width per tension side
-  const Mup   = c3.Tdem*armUp;                             // lb-in (tension anchor demand from 4.3)
+  const Mup   = armUp>0 ? c3.Tdem*armUp : 0;               // lb-in (tension anchor demand from 4.3, incl. base-moment couple)
   const fbUp  = (beff*d.bp_t*d.bp_t)>0 ? 6*Mup/(beff*d.bp_t*d.bp_t)/1000 : 0;     // ksi
   const Pcomp = Math.max(post.N_comp,0)*1000;              // lb gravity axial
   const fp    = Pcomp/Math.max(d.bp_B*d.bp_N,1e-6);        // psi bearing pressure on grout/concrete
@@ -891,7 +905,8 @@ function render(){
   const wb=document.getElementById('warnBanner');
   const blanks=[d.r_sec,d.b_sec,d.p_sec].some(x=>x&&x.blank);
   if(blanks){ wb.classList.add('active'); wb.innerHTML='<strong>⚠ Missing section properties:</strong> a member uses a Custom section with blank A/I/S — enter values. Placeholder 0.01 used; result invalid.'; }
-  else if(R.post.interC>1||R.footing.FS_OT<1.5){ wb.classList.add('active'); wb.innerHTML='<strong>⚠ Demand exceeds capacity:</strong> post interaction or footing overturning does not pass — revise member size, K, or footing.'; }
+  // [R13-P1] the on-screen banner also reports the base-anchor interaction (it now carries the base moment)
+  else if(R.post.interC>1||R.footing.FS_OT<1.5||R.c3.inter>1){ wb.classList.add('active'); wb.innerHTML='<strong>⚠ Demand exceeds capacity:</strong> post interaction, base anchors or footing overturning does not pass — revise member size, K, base anchorage, or footing.'; }
   else if(Math.round(d.nPostW)>2 && d.b_trib < 0.9*d.bayW){ wb.classList.add('active'); wb.innerHTML='<strong>⚠ Beam tributary:</strong> with '+Math.round(d.nPostW)+' posts across the width, interior carrier beams carry a full bay (~'+num(d.bayW,1)+' ft), not a half-bay — set the beam trib width accordingly.'; }
   else { wb.classList.remove('active'); wb.innerHTML=''; }
 
@@ -950,9 +965,12 @@ function render(){
     ${footer(d,'2')}
   </div>`;
 
+  // [R13-P3] The "Roof / load method" select never changed the calculation (roof members always use
+  // C_N; the lateral force always uses Cf x solidity). The printed note now says what was computed
+  // instead of naming a method that was not applied.
   const p4=`<div class="report-page">
     <h3 style="margin-top:0;">1. Wind loading</h3>
-    <p class="note">ASCE 7-22 — open structure. ${d.method==='cn'?'Net pressure coefficients C<sub>N</sub> (Fig 27.3-4 monoslope / 27.3-6 flat) for the open free roof.':'Open-frame force method (C<sub>f</sub> × solidity ε), Fig 29.4-1.'} Both wind directions and ± cases considered.</p>
+    <p class="note">ASCE 7-22 — open structure. Roof members: net pressure coefficients C<sub>N</sub> (Fig 27.3-4 monoslope / 27.3-6 flat) for the open free roof. Lateral frame force: open-frame force method (C<sub>f</sub> × solidity ε), Fig 29.4-1. ${d.method==='cn'?'':'<strong>Note:</strong> the “Open frame — force method” option does not change this calculation — roof members are still designed with C<sub>N</sub> pressures. '}Both wind directions and ± cases considered.</p>
     <table class="data-grid">
       <tr><td class="group" colspan="5">General wind requirements</td></tr>
       <tr><td class="lbl">Mean roof height</td><td class="sym">h</td><td class="eq">=</td><td class="val">${num(d.htOverall,1)}</td><td class="unit">ft</td></tr>
@@ -1030,23 +1048,27 @@ function render(){
     <p class="note">${esc(d.c2_d)} SS Tek, Ω=${num(d.c2_omega,1)}. Allowables per manufacturer ESR for substrate/gauge — confirm before sealing.</p>
     <h4>4.3 — Post base anchors (Detail #1, ${num(d.c3_n,0)}×${num(d.c3_d,3)}" wedge @ ${num(d.c3_L,2)}" embed)</h4>
     ${checkLine('Shear / anchor', c3.Vdem,'lb',c3.Vallow,'lb',num(c3.Vdem,0),num(c3.Vallow,0))}
-    ${checkLine('Tension / anchor (net direct uplift)', c3.Tdem,'lb',c3.Tallow,'lb',num(c3.Tdem,0),num(c3.Tallow,0))}
+    ${checkLine('Tension / anchor (base-moment couple + net direct uplift)', c3.Tdem,'lb',c3.Tallow,'lb',num(c3.Tdem,0),num(c3.Tallow,0))}
     ${ratioLine('Anchor interaction T/T<sub>a</sub> + V/V<sub>a</sub>', c3.inter, 1.0, num(c3.inter,3)+' ≤ 1.0')}
-    <p class="note"><strong>Load path:</strong> for a freestanding post the base overturning moment is resisted by the embedded footing (§4.4), so these surface anchors carry <strong>shear + net direct uplift only</strong> — on the same ~${num(R.post.N_comp,1)} kip scale as the column, not the full moment couple. For reference, if the base were instead a fixed moment plate bolted to a slab, the couple over the ${num(d.p_s,2)}" anchor gage would demand ≈ ${num(R.c3.T_couple,0)} lb/anchor (small lever arm → very large force) and would need a full ACI 318 Ch. 17 base-plate / anchor design. Allowables must be ASD-level (apply Ω to ultimate ESR values); confirm against the product ESR for the exact embed / f′<sub>c</sub>.</p>
+    <p class="note"><strong>Load path:</strong> the post (§3) is a cantilever with a fixed base, so its base moment 0.6·M = ${num(R.post.Mpost,2)} kip·in must pass through this plate and its anchors before the footing (§4.4) can resist it. Tension / anchor = couple 0.6·M/(s·n<sub>t</sub>) + net direct uplift/n = ${num(c3.T_couple,0)} + ${num(c3.T_up,0)} = <strong>${num(c3.Tdem,0)} lb</strong> (gage s = ${num(d.p_s,2)}", n<sub>t</sub> = ${num(c3.nTens,0)}). Prying and concrete breakout (ACI 318 Ch. 17) are <strong>not</strong> included. Not applicable if the post is embedded in the footing. Allowables must be ASD-level (apply Ω to ultimate ESR values); confirm against the product ESR for the exact embed / f′<sub>c</sub>.</p>
     <h4>4.4 — Footing overturning &amp; sliding (per post, freestanding)</h4>
     <table class="data-grid">
       <tr><td class="lbl">Footing ${num(d.ft_W,2)}×${num(d.ft_L,2)}×${num(d.ft_D,2)} ft</td><td class="sym">W<sub>ftg</sub></td><td class="eq">=</td><td class="val">${num(F.Wfoot,0)}</td><td class="unit">lb</td></tr>
-      <tr><td class="lbl">Nominal overturning (full W)</td><td class="sym">M<sub>OT,n</sub></td><td class="eq">=</td><td class="val">${num(F.M_OT_n,0)}</td><td class="unit">lb·ft</td></tr>
-      <tr><td class="lbl">Nominal resisting (full D)</td><td class="sym">M<sub>R,n</sub></td><td class="eq">=</td><td class="val">${num(F.M_R_n,0)}</td><td class="unit">lb·ft</td></tr>
+      <tr><td class="lbl">Net weight D − W↑ (W↑ = ${num(F.P_Wup,0)} lb)</td><td class="sym">N<sub>net</sub></td><td class="eq">=</td><td class="val">${num(F.Nnet_n,0)}</td><td class="unit">lb</td></tr>
+      <tr><td class="lbl">Nominal overturning (full W, arm ${num(F.armOT,1)} ft)</td><td class="sym">M<sub>OT,n</sub></td><td class="eq">=</td><td class="val">${num(F.M_OT_n,0)}</td><td class="unit">lb·ft</td></tr>
+      <tr><td class="lbl">Nominal resisting (D − W↑)</td><td class="sym">M<sub>R,n</sub></td><td class="eq">=</td><td class="val">${num(F.M_R_n,0)}</td><td class="unit">lb·ft</td></tr>
     </table>
     ${ratioLine('Overturning nominal FS = M<sub>R,n</sub>/M<sub>OT,n</sub>', 1.5/Math.max(F.FS_OT,1e-6), 1.0, 'FS = '+num(F.FS_OT,2)+'  (target ≥ 1.5)')}
-    ${ratioLine('Sliding nominal FS = μ·D/V<sub>post</sub>', 1.5/Math.max(F.FS_sl,1e-6), 1.0, 'FS = '+num(F.FS_sl,2)+'  (target ≥ 1.5)')}
-    ${ratioLine('ASD strength  0.6·M<sub>R,n</sub> ≥ 0.6·M<sub>OT,n</sub>', F.M_OT/Math.max(F.M_R,1e-6), 1.0, num(F.M_R,0)+' ≥ '+num(F.M_OT,0)+' lb·ft')}
+    ${ratioLine('Sliding nominal FS = μ·(D − W↑)/V<sub>post</sub>', 1.5/Math.max(F.FS_sl,1e-6), 1.0, 'FS = '+num(F.FS_sl,2)+'  (target ≥ 1.5)')}
+    ${ratioLine('ASD strength  (0.6D − 0.6W↑)·B/2 ≥ 0.6·M<sub>OT,n</sub>', F.M_OT/Math.max(F.M_R,1e-6), 1.0, num(F.M_R,0)+' ≥ '+num(F.M_OT,0)+' lb·ft')}
     ${ratioLine('Direct uplift  weight ≥ net uplift', F.uplift_nom>0?(1.5*F.uplift_nom/Math.max(F.Wfoot+F.Wstr,1e-6)):0, 1.0, F.uplift_nom>0?('FS = '+num(F.FS_up,2)+'  (W='+num(F.Wfoot+F.Wstr,0)+' lb vs uplift '+num(F.uplift_nom,0)+' lb, target ≥ 1.5)'):'no net uplift on footing')}
-    <p class="note">Two views shown for clarity: the <strong>classical nominal factor of safety</strong> (unfactored D vs unfactored W, target ≥ 1.5 for municipal review) and the <strong>ASD strength limit state</strong> (0.6D + 0.6W). Increase footing size/depth if FS &lt; 1.5. Soil μ=${num(d.ft_mu,2)}; verify allowable bearing &amp; reinforcement separately (EOR).</p>
+    <p class="note">Two views shown for clarity: the <strong>classical nominal factor of safety</strong> (unfactored D vs unfactored W, target ≥ 1.5 for municipal review) and the <strong>ASD strength limit state</strong> (0.6D + 0.6W). Both include the <strong>concurrent roof uplift</strong> W↑ = |p<sub>up</sub>| × tributary area and take the overturning arm to the footing base; passive soil resistance is not counted. Increase footing size/depth if FS &lt; 1.5. Soil μ=${num(d.ft_mu,2)}; verify allowable bearing &amp; reinforcement separately (EOR).</p>
     ${footer(d,'6')}
   </div>`;
 
+  // [R13-P4] Removed the closing "Prepared by <engineer>, License # ..." line: this form has no
+  // engineer / licence / firm fields, so it printed "Prepared by , License # — , ." on a report
+  // that is explicitly not prepared or sealed by an engineer.
   const p8=`<div class="report-page">
     <h3 style="margin-top:0;">5. Code basis &amp; assumptions</h3>
     <h4 style="color:var(--green);">Codes</h4>
@@ -1061,7 +1083,6 @@ function render(){
     • Connection demands are derived from member forces; no prying, weld, or block-shear design beyond the stated allowable. Bolt/anchor allowables editable — use the product ESR for the exact embed/substrate.<br>
     • Footing overturning/sliding is per isolated post footing; global stability, bearing pressure and reinforcement to be confirmed by the EOR. Drawing requires concrete footings at mounting level "to meet engineering."<br>
     • Each member's alloy (F<sub>ty</sub>) is auto-derived from its section name (6063-T6→25 ksi, 6061-T6→35 ksi); HSS/custom use the global material fields.</p>
-    <p class="note" style="margin-top:1.2rem;">Prepared by ${esc(d.engName)}, License #${esc(d.engLic)} — ${esc(d.firm)}, ${esc(d.coaLabel)} ${esc(d.coa)}.</p>
     ${footer(d,'8')}
   </div>`;
 
@@ -1085,7 +1106,7 @@ function render(){
     ${checkLine('Uplift cantilever  f<sub>b</sub> = 6·T·a/(b·t²)', BP.fbUp,'ksi',BP.bpFb,'ksi',num(BP.fbUp,2),'0.75F<sub>cy</sub> = '+num(BP.bpFb,1))}
     ${checkLine('Bearing cantilever  f<sub>b</sub> = 3·f<sub>p</sub>·m²/t²', BP.fbBr,'ksi',BP.bpFb,'ksi',num(BP.fbBr,2),'0.75F<sub>cy</sub> = '+num(BP.bpFb,1))}
     ${ratioLine('Furnished thickness  t ≥ t<sub>req</sub>', BP.treq/Math.max(d.bp_t,1e-6), 1.0, 't = '+num(d.bp_t,3)+'" vs t<sub>req</sub> = '+num(BP.treq,3)+'"')}
-    <p class="note">Screening flat-plate cantilever model (steel base-plate analogue; aluminum allowable per ADM). ${BP.armUp<=0?'<strong>Anchors fall inboard of the post wall</strong> — uplift cantilever ≈ 0, so bearing governs the plate.':''} The post-to-plate weld, plate washers / edge distance, and concrete breakout under the plate are <strong>not</strong> included — verify separately. Tension demand carried from 4.3 (same freestanding caveat: overturning is normally resisted by the embedded footing, not surface anchors).</p>
+    <p class="note">Screening flat-plate cantilever model (steel base-plate analogue; aluminum allowable per ADM). ${BP.armUp<=0?'<strong>Anchors fall inboard of the post wall</strong> — uplift cantilever ≈ 0, so bearing governs the plate.':''} The post-to-plate weld, plate washers / edge distance, and concrete breakout under the plate are <strong>not</strong> included — verify separately. Tension demand carried from 4.3 (base-moment couple + net direct uplift).</p>
     ${footer(d,'7')}
   </div>`;
   document.getElementById('report').innerHTML=p1+p2+p3+p4+p5+p6+p7+p7b+p8;
