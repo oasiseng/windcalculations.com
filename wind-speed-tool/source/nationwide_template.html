@@ -147,7 +147,7 @@ details p{margin-top:6px;font-size:11px;color:#374151;line-height:1.6}
   <div class="body">
     <div class="map-wrap">
       <div id="map"></div>
-      <div class="layer-note"><strong>Map Layers</strong>Cat II contours are embedded locally for display. Point lookups use the public ASCE raster service when available, then fall back to local contour interpolation.</div>
+      <div class="layer-note"><strong>Map Layers</strong>Cat II contours are embedded locally for display. Point values come from the public ASCE 7-22 raster service. If the service cannot be reached, an offline upper-bound estimate from the embedded contours is shown and marked unverified. Points the service reports as unmapped get no value.</div>
       <div class="legend">
         <h4>Risk Category II Contours</h4>
         <div class="lg-item"><div class="lg-sw" style="background:#38bdf8"></div><span class="lg-txt">105-110 mph</span></div>
@@ -182,7 +182,7 @@ details p{margin-top:6px;font-size:11px;color:#374151;line-height:1.6}
       <div class="results" id="resultPanel" style="display:none">
         <div class="loc" id="rLoc"></div>
         <div class="meta-box">
-          <div class="meta-lbl">Mapped Wind Speed</div>
+          <div class="meta-lbl" id="rMappedLbl">Mapped Wind Speed</div>
           <div class="meta-val" id="rMapped"></div>
           <div class="meta-note" id="rMappedNote"></div>
         </div>
@@ -212,7 +212,7 @@ details p{margin-top:6px;font-size:11px;color:#374151;line-height:1.6}
           <table class="rc-table" id="rcTable">
             <tr><th>Risk Cat</th><th>Basis</th><th>Vult (mph)</th></tr>
           </table>
-          <p id="rcNote">Pulled live from the ASCE 7-22 public GIS service when available; otherwise estimated from the provided conversion table.</p>
+          <p id="rcNote">Shown only when the ASCE 7-22 public GIS service returns them. Risk Category III uses the 1700-year map and Risk Category IV the 3000-year map.</p>
         </details>
         <details>
           <summary>K<sub>e</sub> Elevation Factor Note</summary>
@@ -220,7 +220,7 @@ details p{margin-top:6px;font-size:11px;color:#374151;line-height:1.6}
         </details>
         <details>
           <summary>Data & Method Notes</summary>
-          <p>This page first queries the public ASCE 7-22 GIS raster layers for the mapped value at the selected point. If the live service is unavailable, it falls back to the embedded simplified contour geometry and local interpolation. Colorado Front Range points additionally cross-reference the SEAC/CPP overlay contained in the Boulder reference implementation.</p>
+          <p>This page queries the public ASCE 7-22 GIS raster layers (Risk Category I, II, III and IV, mph) for the value at the selected point and shows it to the nearest 1 mph. If the service reports no value, the point is outside the mapped region and no wind speed is shown. If the service cannot be reached or does not answer in time, the page shows an offline upper-bound estimate: one contour interval above the nearest simplified embedded Risk Category II contour. That estimate is marked unverified, is not for design, and other Risk Categories are not estimated. Hurricane-prone status is the side of the embedded ASCE boundary the point is on; within 5 km of that boundary it is reported as Verify. Guam and American Samoa are not covered. Colorado Front Range points additionally cross-reference the SEAC/CPP overlay contained in the Boulder reference implementation.</p>
         </details>
       </div>
       <div class="cta" id="ctaSection" style="display:none">
@@ -249,6 +249,32 @@ let decodedHurricane=null;
 let decodedColorado=null;
 let googleAutocomplete=null;
 let selectedAddressLabel='';
+let booted=false;
+// Review 06 --------------------------------------------------------------
+// requestSeq: every lookup takes a number; a response is only displayed if
+// no newer lookup has started (a slow answer can no longer overwrite the
+// result of a later click).
+let requestSeq=0;
+let hurricanePolygonCache=null;
+// A hung service used to leave the spinner on forever; now it times out and
+// the offline estimate is used.
+const LOOKUP_TIMEOUT_MS=Number(APP_CONFIG.lookupTimeoutMs)>0?Number(APP_CONFIG.lookupTimeoutMs):8000;
+// The embedded hurricane-prone boundary is simplified (about 1.7 km); inside
+// this band the answer is "Verify", not Yes/No.  (PE REVIEW: band width.)
+const HURRICANE_BOUNDARY_BAND_KM=5;
+// On the Atlantic and Gulf coasts the hurricane-prone region is where the
+// Risk Category II speed is above 115 mph (definition as printed in FBC 2023
+// Section 202; PE REVIEW: confirm against ASCE 7-22 Section 26.2). A point
+// just landward of the embedded line whose speed is above 115 mph, or
+// seaward of it with a speed not above 115 mph, is reported as "Verify".
+const HURRICANE_SPEED_LIMIT_MPH=115;
+const HURRICANE_SPEED_CHECK_KM=50;
+// No offline estimate farther than this from any embedded contour.
+// (PE REVIEW: judgment value. The farthest check point validated against the
+// ASCE service was 344 km from its nearest embedded contour.)
+const FALLBACK_MAX_CONTOUR_KM=400;
+const VALID_MPH_MIN=85;
+const VALID_MPH_MAX=300;
 
 function decodePolyline(str, precision){
   const factor=Math.pow(10, precision||4);
@@ -285,6 +311,34 @@ function decodeData(){
     color:group.color,
     paths:group.paths.map(item=>({bbox:item.bbox,points:decodePolyline(item.path,4)}))
   }));
+}
+
+function ensureLeafletAssets(){
+  if(document.querySelector('link[data-wind-tool-leaflet]')){return;}
+  const link=document.createElement('link');
+  link.rel='stylesheet';
+  link.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+  link.setAttribute('data-wind-tool-leaflet','1');
+  document.head.appendChild(link);
+}
+
+function loadLeafletScript(){
+  if(window.L){return Promise.resolve();}
+  return new Promise((resolve,reject)=>{
+    const existing=document.querySelector('script[data-wind-tool-leaflet]');
+    if(existing){
+      existing.addEventListener('load',()=>resolve(),{once:true});
+      existing.addEventListener('error',()=>reject(new Error('Leaflet failed to load')),{once:true});
+      return;
+    }
+    const script=document.createElement('script');
+    script.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    script.async=true;
+    script.setAttribute('data-wind-tool-leaflet','1');
+    script.onload=()=>resolve();
+    script.onerror=()=>reject(new Error('Leaflet failed to load'));
+    document.head.appendChild(script);
+  });
 }
 
 function initMap(){
@@ -407,43 +461,69 @@ function nearestContourSpeed(lat,lng,groups){
   return best||115;
 }
 
-function contourFallbackLookup(lat,lng,groups){
-  decodeData();
-  const crossings=[];
-  groups.forEach(group=>{
-    group.paths.forEach(item=>{
-      if(lat<item.bbox[0]-0.1||lat>item.bbox[2]+0.1){return;}
-      contourCrossingsAtLat(item.points,lat).forEach(crossLng=>{
-        crossings.push({speed:group.speed,lng:crossLng});
-      });
-    });
-  });
 
-  if(crossings.length){
-    crossings.sort((a,b)=>a.lng-b.lng);
-    let west=null;
-    let east=null;
-    for(let i=0;i<crossings.length;i++){
-      const current=crossings[i];
-      if(current.lng<=lng){west=current;}
-      if(current.lng>lng){east=current;break;}
-    }
-    if(west&&east){
-      if(west.speed===east.speed){
-        return {raw:west.speed,rounded:west.speed,source:'Local contour fallback',note:'Nearest contour band'};
-      }
-      const t=(lng-west.lng)/((east.lng-west.lng)||1e-9);
-      const raw=west.speed+t*(east.speed-west.speed);
-      return {raw:raw,rounded:roundToFive(raw),source:'Local contour interpolation fallback',note:'Interpolated between embedded contour crossings'};
-    }
+// Distance in km from a point to a polyline of [lat,lng] points (local
+// equirectangular projection around the point; accurate at these scales).
+function distanceToPolylineKm(lat,lng,points){
+  const r=Math.PI/180,kx=111.320*Math.cos(lat*r),ky=110.574;
+  let best=Infinity;
+  for(let i=0;i<points.length-1;i++){
+    let dl1=points[i][1]-lng,dl2=points[i+1][1]-lng;
+    if(dl1>180){dl1-=360;}else if(dl1<-180){dl1+=360;}
+    if(dl2>180){dl2-=360;}else if(dl2<-180){dl2+=360;}
+    const ax=dl1*kx,ay=(points[i][0]-lat)*ky,bx=dl2*kx,by=(points[i+1][0]-lat)*ky;
+    const dx=bx-ax,dy=by-ay,m=dx*dx+dy*dy;
+    const t=m===0?0:Math.max(0,Math.min(1,(-ax*dx-ay*dy)/m));
+    const d=Math.hypot(ax+t*dx,ay+t*dy);
+    if(d<best){best=d;}
   }
-
-  const nearest=nearestContourSpeed(lat,lng,groups);
-  return {raw:nearest,rounded:roundToFive(nearest),source:'Local nearest contour fallback',note:'Nearest embedded contour'};
+  return best;
 }
 
-function roundToFive(value){
-  return Math.round(value/5)*5;
+function nearestContourKm(lat,lng,groups){
+  let best=null,bestKm=Infinity;
+  groups.forEach(group=>{
+    group.paths.forEach(item=>{
+      const d=distanceToPolylineKm(lat,lng,item.points);
+      if(d<bestKm){bestKm=d;best=group.speed;}
+    });
+  });
+  return {speed:best,km:bestKm};
+}
+
+// Largest spacing between adjacent embedded Risk Category II contour levels:
+// 10 mph up to the 180 mph contour, 20 mph above it (180 to 200).
+// tests/review06.test.cjs checks this against the embedded data.
+function contourStepAbove(speed){
+  return speed>=180?20:10;
+}
+
+// Offline estimate used ONLY when the ASCE service cannot be reached.
+// Review 06: this used to interpolate along a parallel between the nearest
+// contour crossings west and east of the point. Where contours run east-west
+// (the whole Gulf Coast) that reads the wrong band: it returned 140 mph at
+// Mobile AL (ASCE 145.8), 150 at Gulfport MS (155.6) and 150 at Pensacola FL
+// (156.6), and it was displayed as the "Mapped Wind Speed".
+// It is now an upper bound that does not depend on direction: the nearest
+// embedded contour bounds the band the point is in, so the value at the
+// point cannot exceed the next contour level above it. No value is returned
+// far from every embedded contour.
+function contourFallbackLookup(lat,lng,groups){
+  decodeData();
+  const nearest=nearestContourKm(lat,lng,groups);
+  if(nearest.speed===null||nearest.km>FALLBACK_MAX_CONTOUR_KM){return null;}
+  const upper=nearest.speed+contourStepAbove(nearest.speed);
+  return {raw:upper,rounded:roundToMph(upper),nearestSpeed:nearest.speed,nearestKm:nearest.km,source:'Offline contour estimate (unverified upper bound)',note:'Upper bound: '+contourStepAbove(nearest.speed)+' mph above the nearest embedded Risk Category II contour ('+nearest.speed+' mph, '+Math.round(nearest.km)+' km away)'};
+}
+
+function roundToMph(value){
+  return Math.round(value);
+}
+
+function formatMph(value){
+  if(!Number.isFinite(value)){return '—';}
+  const rounded=Math.round(value*10)/10;
+  return Number.isInteger(rounded)?String(rounded):rounded.toFixed(1).replace(/\.0$/,'');
 }
 
 function inBoulder(lat,lng){
@@ -454,14 +534,29 @@ function inBoulder(lat,lng){
 function coloradoOverlayLookup(lat,lng){
   if(!bboxContains(DATA.colorado.frontRangeBox,lat,lng)){return null;}
   const crossings=[];
+  // Review 06: the overlay applies only at latitudes crossed by the 115 mph
+  // contour, the east edge of the Gust Map. In the strip at the south end
+  // where only the 225 mph contour is drawn, mountain sites used to be read
+  // as "east of the contours" and given 115 mph.
+  const eastEdgeSpeed=Math.min.apply(null,decodedColorado.map(group=>group.speed));
+  let eastEdgeCrossesLat=false;
   decodedColorado.forEach(group=>{
     group.paths.forEach(item=>{
       const xs=contourCrossingsAtLat(item.points,lat);
+      if(group.speed===eastEdgeSpeed&&xs.length){eastEdgeCrossesLat=true;}
       xs.forEach(lon=>crossings.push({speed:group.speed,lng:lon}));
     });
   });
-  if(!crossings.length){return null;}
+  if(!crossings.length||!eastEdgeCrossesLat){return null;}
   crossings.sort((a,b)=>b.lng-a.lng);
+  // Review 06: at the south end the 175 mph contour runs on top of the 165 mph
+  // contour. Where two crossings are within about 40 m the lower contour is
+  // taken as the east one, so the order does not depend on coordinate rounding.
+  for(let i=0;i<crossings.length-1;i++){
+    if(crossings[i].lng-crossings[i+1].lng<0.0005&&crossings[i].speed>crossings[i+1].speed){
+      const swap=crossings[i];crossings[i]=crossings[i+1];crossings[i+1]=swap;
+    }
+  }
   let result;
   if(lng>crossings[0].lng){
     result={speed:115,interpolated:false,note:'East of Colorado overlay contours'};
@@ -474,7 +569,7 @@ function coloradoOverlayLookup(lat,lng){
         const east=crossings[i],west=crossings[i+1];
         const t=(lng-east.lng)/((west.lng-east.lng)||1e-9);
         const raw=east.speed+t*(west.speed-east.speed);
-        result={speed:roundToFive(raw),interpolated:true,note:'SEAC/CPP Colorado Front Range contour interpolation'};
+        result={speed:roundToMph(raw),interpolated:true,note:'SEAC/CPP Colorado Front Range contour interpolation'};
         break;
       }
     }
@@ -487,64 +582,163 @@ function coloradoOverlayLookup(lat,lng){
   if(inBoulder(lat,lng)){
     const west=lng<=DATA.colorado.broadwayLng;
     boulder=west
-      ? {speed:165,label:'West of Broadway',note:'City of Boulder high-wind note from the Colorado reference tool.'}
-      : {speed:140,label:'East of Broadway',note:'City of Boulder standard zone note from the Colorado reference tool.'};
+      ? {speed:165,label:'West of Broadway',note:'City of Boulder published basic design wind speed west of Broadway, Risk Category II. Confirm against the current B.R.C. 10-5-2.'}
+      : {speed:150,label:'East of Broadway',note:'City of Boulder published basic design wind speed east of Broadway, Risk Category II. Confirm against the current B.R.C. 10-5-2.'};
   }
   const design=boulder?Math.max(result.speed,boulder.speed):result.speed;
   return {mapped:result.speed,design:design,boulder:boulder,note:result.note};
 }
 
-function hurricaneBoundaryLngAtLat(lat){
-  const crossings=[];
-  decodedHurricane.forEach(line=>{
-    if(lat<line.bbox[0]-0.2||lat>line.bbox[2]+0.2){return;}
-    contourCrossingsAtLat(line.points,lat).forEach(lng=>crossings.push(lng));
-  });
-  if(!crossings.length){return null;}
-  return Math.max.apply(null,crossings);
+
+// The embedded ASCE "Hurricane Prone Region" boundary, ordered from its
+// south-west (Texas) end to its north-east (Maine) end. Null if the embedded
+// data is not a single line.
+function hurricaneLine(){
+  decodeData();
+  if(!decodedHurricane||decodedHurricane.length!==1){return null;}
+  const pts=decodedHurricane[0].points;
+  if(!pts||pts.length<2){return null;}
+  return pts[0][0]<=pts[pts.length-1][0]?pts:pts.slice().reverse();
+}
+
+// Seaward side of the boundary as a closed polygon: the boundary, then east
+// from its north-east end, south through the open Atlantic and back west
+// below the Gulf of Mexico to its south-west end.
+function hurricanePolygon(){
+  if(hurricanePolygonCache){return hurricanePolygonCache;}
+  const line=hurricaneLine();
+  if(!line){return null;}
+  const first=line[0],last=line[line.length-1];
+  hurricanePolygonCache=line.concat([[last[0],-50],[10,-50],[10,first[1]]]);
+  return hurricanePolygonCache;
 }
 
 function isHawaii(lat,lng){
   return lat>=18.5&&lat<=22.8&&lng>=-161.5&&lng<=-154.5;
 }
 
+
 function isCaribbean(lat,lng){
   return lat>=17&&lat<=19.7&&lng>=-68.8&&lng<=-64.2;
 }
 
-function isHurricaneProne(lat,lng){
-  if(isHawaii(lat,lng)||isCaribbean(lat,lng)){return true;}
-  const boundaryLng=hurricaneBoundaryLngAtLat(lat);
-  if(boundaryLng!==null){return lng>=boundaryLng;}
-  if(lat<25.8&&lat>=18&&lng>=-99&&lng<=-65){return true;}
-  return false;
+function isGuam(lat,lng){
+  return lat>=13.1&&lat<=13.8&&lng>=144.5&&lng<=145.1;
+}
+
+function isAmericanSamoa(lat,lng){
+  return lat>=-14.7&&lat<=-10.9&&lng>=-171.3&&lng<=-168.0;
+}
+
+
+// Hurricane-prone status: 'yes' | 'no' | 'verify'.
+// Review 06: this used to test "east of the EASTERNMOST crossing of the
+// boundary at this latitude". Between latitudes 30.2 and 32.35 the boundary
+// is crossed more than once, so the whole central Gulf Coast (Lake Charles to
+// the Florida panhandle, including Gulfport, Mobile and Pensacola) was
+// reported as not hurricane-prone and therefore not wind-borne debris.
+// It is now a side-of-boundary (point in polygon) test.
+function hurricaneProneStatus(lat,lng,vII){
+  if(isHawaii(lat,lng)||isCaribbean(lat,lng)||isGuam(lat,lng)||isAmericanSamoa(lat,lng)){
+    return {status:'yes',reason:'Hawaii and the U.S. island territories are hurricane-prone by definition',distanceKm:null};
+  }
+  const line=hurricaneLine();
+  const polygon=hurricanePolygon();
+  if(!line||!polygon){
+    return {status:'verify',reason:'Hurricane-prone boundary data is not available',distanceKm:null};
+  }
+  const distanceKm=distanceToPolylineKm(lat,lng,line);
+  if(distanceKm<=HURRICANE_BOUNDARY_BAND_KM){
+    return {status:'verify',reason:'Within '+HURRICANE_BOUNDARY_BAND_KM+' km of the mapped hurricane-prone boundary',distanceKm:distanceKm};
+  }
+  const hasSpeed=typeof vII==='number'&&Number.isFinite(vII);
+  if(pointInPolygon(lat,lng,polygon)){
+    if(hasSpeed&&vII<=HURRICANE_SPEED_LIMIT_MPH){
+      return {status:'verify',reason:'Seaward of the mapped boundary, but the Risk Category II speed is not above '+HURRICANE_SPEED_LIMIT_MPH+' mph',distanceKm:distanceKm};
+    }
+    return {status:'yes',reason:'Seaward of the mapped hurricane-prone boundary',distanceKm:distanceKm};
+  }
+  if(hasSpeed&&vII>HURRICANE_SPEED_LIMIT_MPH&&distanceKm<=HURRICANE_SPEED_CHECK_KM){
+    return {status:'verify',reason:'Landward of the mapped boundary by '+Math.round(distanceKm)+' km, but the Risk Category II speed is above '+HURRICANE_SPEED_LIMIT_MPH+' mph',distanceKm:distanceKm};
+  }
+  return {status:'no',reason:'Landward of the mapped hurricane-prone boundary',distanceKm:distanceKm};
+}
+
+function isHurricaneProne(lat,lng,vII){
+  return hurricaneProneStatus(lat,lng,vII).status==='yes';
+}
+
+
+// Wind-borne debris screening: 'yes' | 'no' | 'verify'.
+// ASCE 7 Sec. 26.12.3.1: wind-borne debris regions exist only WITHIN
+// hurricane-prone regions. 140 mph triggers it anywhere in them; the 130 mph
+// branch is a conservative screen for the within-1-mile-of-coastal-mean-high-
+// water condition, which cannot be computed client-side.
+// Review 06: when hurricane-prone status is 'verify' the answer is 'verify',
+// never a silent No.
+function windBorneDebrisStatus(vult,hurricaneStatus){
+  if(hurricaneStatus==='no'){return 'no';}
+  if(!(vult>=130)){return 'no';}
+  return hurricaneStatus==='yes'?'yes':'verify';
 }
 
 function isWindBorneDebris(vult,isHurricane,lat,lng){
-  if(vult>=140){return true;}
-  if((isHawaii(lat,lng)||isCaribbean(lat,lng))&&vult>=130){return true;}
-  return isHurricane&&vult>=130;
+  return windBorneDebrisStatus(vult,isHurricane?'yes':'no')==='yes';
 }
 
-function nearestPromptRow(vult){
-  const rows=Object.keys(DATA.promptRcTable).map(Number).sort((a,b)=>a-b);
-  let best=rows[0],bestDist=Math.abs(vult-rows[0]);
-  rows.forEach(row=>{
-    const dist=Math.abs(vult-row);
-    if(dist<bestDist){best=row;bestDist=dist;}
-  });
-  return best;
+function interpolateRiskTable(table,vult,basis){
+  const rows=Object.keys(table).map(Number).sort((a,b)=>a-b);
+  if(!rows.length){
+    return {I:roundToMph(vult),II:roundToMph(vult),'III-IV':roundToMph(vult),IV:roundToMph(vult),basis:basis};
+  }
+  let lower=rows[0];
+  let upper=rows[rows.length-1];
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i];
+    if(row<=vult){lower=row;}
+    if(row>=vult){upper=row;break;}
+  }
+  const low=table[String(lower)]||table[lower];
+  const high=table[String(upper)]||table[upper];
+  if(!low||!high){
+    const fallback=low||high;
+    return {
+      I:roundToMph(fallback?.I??vult),
+      II:roundToMph(vult),
+      'III-IV':roundToMph(fallback?.['III-IV']??vult),
+      IV:roundToMph(fallback?.IV??vult),
+      basis:basis
+    };
+  }
+  if(lower===upper){
+    return {
+      I:roundToMph(low.I),
+      II:roundToMph(vult),
+      'III-IV':roundToMph(low['III-IV']),
+      IV:roundToMph(low.IV),
+      basis:basis
+    };
+  }
+  const t=(vult-lower)/((upper-lower)||1e-9);
+  return {
+    I:roundToMph(low.I+t*(high.I-low.I)),
+    II:roundToMph(vult),
+    'III-IV':roundToMph(low['III-IV']+t*(high['III-IV']-low['III-IV'])),
+    IV:roundToMph(low.IV+t*(high.IV-low.IV)),
+    basis:basis
+  };
 }
 
+
+// Review 06: the offline estimate no longer invents Risk Category I, III and
+// IV values from a fixed conversion table (that table is not an ASCE 7
+// table). Without the ASCE service those categories are not shown.
 function fallbackRiskTable(vult){
-  const row=DATA.promptRcTable[String(nearestPromptRow(vult))]||DATA.promptRcTable[115];
-  return {I:row.I,II:vult,'III-IV':row['III-IV'],IV:row.IV,basis:'Estimated from provided conversion table'};
+  return {I:null,II:roundToMph(vult),'III-IV':null,IV:null,basis:'Offline estimate for Risk Category II only. Other Risk Categories need the ASCE 7-22 service'};
 }
 
 function coloradoRiskTable(vult){
-  const row=DATA.colorado.rcTable[String(vult)];
-  if(!row){return fallbackRiskTable(vult);}
-  return {I:row.I,II:row.II,'III-IV':row['III-IV'],IV:row.IV,basis:'Colorado Front Range overlay conversion'};
+  return interpolateRiskTable(DATA.colorado.rcTable,vult,'Interpolated from Colorado Front Range overlay conversion');
 }
 
 function getServiceLayer(serviceKey,lat,lng){
@@ -552,6 +746,28 @@ function getServiceLayer(serviceKey,lat,lng){
   return isCaribbean(lat,lng)?layers.pr:layers.conus;
 }
 
+
+function fetchWithTimeout(url,options){
+  const controller=typeof AbortController!=='undefined'?new AbortController():null;
+  let timer=null;
+  const timeout=new Promise(function(resolve,reject){
+    timer=setTimeout(function(){
+      if(controller){try{controller.abort();}catch(e){}}
+      reject(new Error('timeout'));
+    },LOOKUP_TIMEOUT_MS);
+  });
+  const opts=Object.assign({},options||{});
+  if(controller){opts.signal=controller.signal;}
+  return Promise.race([fetch(url,opts),timeout]).finally(function(){clearTimeout(timer);});
+}
+
+// One ASCE raster identify. Never throws. Returns
+//   {kind:'value',raw}      the service returned a number
+//   {kind:'nodata'}         the service answered: nothing is mapped here
+//   {kind:'unavailable'}    timeout, network or service error
+// Review 06: "no data" used to be treated like "service down" and replaced
+// by a contour estimate, so unmapped points (Canada, open ocean, Guam) were
+// shown a mapped-looking wind speed.
 async function identifyAsce(serviceKey,base,lat,lng){
   const layer=getServiceLayer(serviceKey,lat,lng);
   const params=new URLSearchParams({
@@ -565,15 +781,34 @@ async function identifyAsce(serviceKey,base,lat,lng){
     imageDisplay:'400,300,96',
     returnGeometry:'false'
   });
-  const response=await fetch(base+'/identify?'+params.toString(),{headers:{Accept:'application/json'}});
-  if(!response.ok){throw new Error('HTTP '+response.status);}
-  const json=await response.json();
-  if(!json.results||!json.results.length){throw new Error('No raster value returned');}
-  const raw=Number(json.results[0].attributes['Classify.Pixel Value']);
-  if(!Number.isFinite(raw)||raw<85||raw>300){throw new Error('Invalid raster value');}
-  return raw;
+  let json;
+  try{
+    const response=await fetchWithTimeout(base+'/identify?'+params.toString(),{headers:{Accept:'application/json'}});
+    if(!response.ok){return {kind:'unavailable',reason:'HTTP '+response.status};}
+    json=await response.json();
+  }catch(error){
+    return {kind:'unavailable',reason:error&&error.message==='timeout'?'No answer within '+Math.round(LOOKUP_TIMEOUT_MS/1000)+' s':'Service could not be reached'};
+  }
+  if(!json||json.error){return {kind:'unavailable',reason:'Service error'};}
+  if(!json.results||!json.results.length){return {kind:'nodata',reason:'No raster value at this point'};}
+  const attributes=json.results[0].attributes||{};
+  const text=attributes['Classify.Pixel Value'];
+  if(text===undefined||text===null||/^\s*(nodata|null|)\s*$/i.test(String(text))){return {kind:'nodata',reason:'No raster value at this point'};}
+  const raw=Number(text);
+  if(!Number.isFinite(raw)){return {kind:'unavailable',reason:'Unreadable raster value'};}
+  return {kind:'value',raw:raw};
 }
 
+
+function plausibleMph(result){
+  return result&&result.kind==='value'&&result.raw>=VALID_MPH_MIN&&result.raw<=VALID_MPH_MAX;
+}
+
+// Review 06: each Risk Category is handled on its own. A bad Risk Category IV
+// answer used to discard all four (the service previously configured for
+// Risk Category IV returns metres per second, so every lookup was thrown away
+// and replaced by the contour estimate). Values that break the required
+// ordering I <= II <= III <= IV are not shown.
 async function fetchLiveRiskSpeeds(lat,lng){
   const [i,ii,iii,iv]=await Promise.all([
     identifyAsce('RC_I',DATA.serviceBases.RC_I,lat,lng),
@@ -581,11 +816,40 @@ async function fetchLiveRiskSpeeds(lat,lng){
     identifyAsce('RC_III_IV',DATA.serviceBases.RC_III_IV,lat,lng),
     identifyAsce('RC_IV',DATA.serviceBases.RC_IV,lat,lng)
   ]);
-  return {I:roundToFive(i),II:roundToFive(ii),'III-IV':roundToFive(iii),IV:roundToFive(iv),raw:{I:i,II:ii,'III-IV':iii,IV:iv},basis:'Live public ASCE 7-22 GIS'};
+  return {I:i,II:ii,III:iii,IV:iv};
+}
+
+function liveRiskTable(live){
+  const ii=live.II.raw;
+  const tol=0.5;
+  let vi=plausibleMph(live.I)?live.I.raw:null;
+  let viii=plausibleMph(live.III)?live.III.raw:null;
+  let viv=plausibleMph(live.IV)?live.IV.raw:null;
+  let dropped=(vi===null?1:0)+(viii===null?1:0)+(viv===null?1:0);
+  if(vi!==null&&vi>ii+tol){vi=null;dropped++;}
+  if(viii!==null&&viii<ii-tol){viii=null;dropped++;}
+  if(viv!==null&&viv<(viii!==null?viii:ii)-tol){viv=null;dropped++;}
+  return {
+    I:vi===null?null:roundToMph(vi),
+    II:roundToMph(ii),
+    'III-IV':viii===null?null:roundToMph(viii),
+    IV:viv===null?null:roundToMph(viv),
+    raw:{I:vi,II:ii,'III-IV':viii,IV:viv},
+    basis:dropped?'Live public ASCE 7-22 GIS. Risk Categories shown as a dash were not returned by the service or were inconsistent and are not shown':'Live public ASCE 7-22 GIS'
+  };
+}
+
+
+function unsupportedResult(lat,lng,title,message){
+  return {lat:lat,lng:lng,unsupported:true,unsupportedTitle:title,unsupportedMessage:message};
 }
 
 async function resolveLocation(lat,lng){
   decodeData();
+  if(isGuam(lat,lng)||isAmericanSamoa(lat,lng)){
+    return unsupportedResult(lat,lng,'Location not covered by this tool',
+      'This tool covers the 50 states, Puerto Rico and the U.S. Virgin Islands. The ASCE service it uses has no Risk Category II raster for Guam or American Samoa, so no value is shown. Use the ASCE 7 Hazard Tool for this location.');
+  }
   const inSWR=inSpecialWindRegion(lat,lng);
   const colorado=coloradoOverlayLookup(lat,lng);
   let riskTable=null;
@@ -593,37 +857,64 @@ async function resolveLocation(lat,lng){
   let sourceKind='Live ASCE';
   let sourceDetail='';
   let lookupNote='';
+  let verified=true;
 
-  try{
-    riskTable=await fetchLiveRiskSpeeds(lat,lng);
+  const live=await fetchLiveRiskSpeeds(lat,lng);
+  if(plausibleMph(live.II)){
+    riskTable=liveRiskTable(live);
     mapped=riskTable.II;
     sourceKind='Live ASCE';
     sourceDetail='ASCE 7-22 public GIS raster identify';
     lookupNote='Live public ASCE lookup';
-  }catch(error){
+  }else if(live.II.kind==='nodata'){
+    return unsupportedResult(lat,lng,'No ASCE 7-22 mapped wind speed here',
+      'The ASCE 7-22 service reports no mapped wind speed at this point (for example open water, a location outside the United States, or a territory this tool does not cover). No value is shown.');
+  }else{
     const fallback=contourFallbackLookup(lat,lng,decodedContours);
+    if(!fallback){
+      return unsupportedResult(lat,lng,'ASCE service unavailable',
+        'The ASCE 7-22 service could not be reached ('+(live.II.reason||'no answer')+') and this point is too far from the embedded contours for an offline estimate. No value is shown. Try again later or use the ASCE 7 Hazard Tool.');
+    }
     mapped=fallback.rounded;
     riskTable=fallbackRiskTable(mapped);
-    sourceKind='Local fallback';
+    sourceKind='Offline estimate';
     sourceDetail=fallback.source;
     lookupNote=fallback.note;
+    verified=false;
   }
 
   let displaySpeed=mapped;
   let displaySource=sourceDetail;
   if(colorado){
-    displaySpeed=Math.max(displaySpeed,colorado.design);
-    displaySource='Colorado Front Range overlay and local note';
-    if(displaySpeed===colorado.design){
+    if(colorado.design>displaySpeed){
+      displaySpeed=colorado.design;
+      displaySource='Colorado Front Range overlay and local note';
       riskTable=coloradoRiskTable(colorado.design);
+    }else{
+      displaySource=sourceDetail+' (Colorado overlay cross-checked; mapped value governs)';
     }
   }
 
-  const hurricane=isHurricaneProne(lat,lng);
-  const wbd=isWindBorneDebris(displaySpeed,hurricane,lat,lng);
-  const threshold=hurricane?130:140;
-  return {lat:lat,lng:lng,mapped:mapped,displaySpeed:displaySpeed,riskTable:riskTable,sourceKind:sourceKind,sourceDetail:displaySource,lookupNote:lookupNote,inSWR:inSWR,hurricane:hurricane,wbd:wbd,colorado:colorado,threshold:threshold};
+  // Hurricane-prone and wind-borne debris use the ASCE Risk Category II value.
+  const hurricaneInfo=hurricaneProneStatus(lat,lng,mapped);
+  const hurricane=hurricaneInfo.status==='yes';
+  let wbdStatus=windBorneDebrisStatus(mapped,hurricaneInfo.status);
+  // An offline upper-bound speed cannot confirm a wind-borne debris region.
+  if(!verified&&wbdStatus==='yes'){wbdStatus='verify';}
+  const wbd=wbdStatus==='yes';
+  const threshold=hurricaneInfo.status==='no'?140:130;
+  return {lat:lat,lng:lng,mapped:mapped,displaySpeed:displaySpeed,riskTable:riskTable,sourceKind:sourceKind,sourceDetail:displaySource,lookupNote:lookupNote,inSWR:inSWR,hurricane:hurricane,hurricaneStatus:hurricaneInfo.status,hurricaneReason:hurricaneInfo.reason,wbd:wbd,wbdStatus:wbdStatus,colorado:colorado,threshold:threshold,verified:verified,unsupported:false};
 }
+
+function escapeHtml(value){
+  return String(value)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+
 
 function setFlag(id,value,truthyColor){
   const el=document.getElementById(id);
@@ -631,40 +922,67 @@ function setFlag(id,value,truthyColor){
   el.style.color=value?(truthyColor||'#dc2626'):'#059669';
 }
 
+// Tri-state flag: 'yes' | 'no' | 'verify'
+function setStatusFlag(id,status){
+  const el=document.getElementById(id);
+  el.textContent=status==='yes'?'Yes':(status==='verify'?'Verify':'No');
+  el.style.color=status==='yes'?'#dc2626':(status==='verify'?'#d97706':'#059669');
+}
+
+function formatCoord(lat,lng){
+  return Math.abs(lat).toFixed(4)+'°'+(lat>=0?'N':'S')+', '+Math.abs(lng).toFixed(4)+'°'+(lng<0?'W':'E');
+}
+
+
 function showAlert(result){
   const alertEl=document.getElementById('rAlert');
+  const blocks=[];
+  if(!result.verified){
+    blocks.push('<div class="alert alert-danger"><div class="alert-lbl">Unverified offline estimate</div>The ASCE 7-22 service could not be reached, so this is NOT an ASCE lookup and this tool cannot confirm that the point is inside the ASCE 7-22 mapped region. The value is an upper-bound estimate: one contour interval above the nearest simplified embedded Risk Category II contour. Do not use it for design; repeat the lookup or use the ASCE 7 Hazard Tool.</div>');
+  }
   if(result.colorado&&result.colorado.boulder&&result.colorado.boulder.label==='West of Broadway'){
-    alertEl.innerHTML='<div class="alert alert-danger"><div class="alert-lbl">Colorado Front Range Overlay</div>City of Boulder west-of-Broadway high-wind note applies in the reference overlay. Verify local design requirements and permitting expectations before using standard mapped values.</div>';
-    return;
+    blocks.push('<div class="alert alert-danger"><div class="alert-lbl">Colorado Front Range Overlay</div>City of Boulder west-of-Broadway high-wind note applies in the reference overlay. Verify local design requirements and permitting expectations before using standard mapped values.</div>');
+  }else if(result.colorado){
+    blocks.push('<div class="alert alert-warn"><div class="alert-lbl">Colorado Front Range Special Wind Region</div>The embedded SEAC/CPP Colorado Front Range overlay was applied in addition to the public ASCE lookup. For Front Range sites, confirm which local interpretation governs with the AHJ.</div>');
+  }else if(result.inSWR){
+    blocks.push('<div class="alert alert-warn"><div class="alert-lbl">ASCE 7 Special Wind Region</div>This point falls inside a mapped Special Wind Region. The displayed value is still useful for screening, but local AHJ-specific or region-specific requirements must be verified before design.</div>');
   }
-  if(result.colorado){
-    alertEl.innerHTML='<div class="alert alert-warn"><div class="alert-lbl">Colorado Front Range Special Wind Region</div>The embedded SEAC/CPP Colorado Front Range overlay was applied in addition to the public ASCE lookup. For Front Range sites, confirm which local interpretation governs with the AHJ.</div>';
-    return;
+  if(result.hurricaneStatus==='verify'){
+    blocks.push('<div class="alert alert-warn"><div class="alert-lbl">Hurricane-Prone Region: Verify</div>'+escapeHtml(result.hurricaneReason)+'. Hurricane-prone status'+(result.wbdStatus==='verify'?' and the wind-borne debris region':'')+' cannot be decided here; confirm with the governing code and the AHJ.</div>');
+  }else if(result.hurricaneStatus==='yes'&&!blocks.length){
+    blocks.push('<div class="alert alert-info"><div class="alert-lbl">Hurricane-Prone Region</div>This point is on the hurricane-prone side of the ASCE boundary. Review wind-borne debris triggers, component approvals, and envelope requirements with the governing code and AHJ.</div>');
   }
-  if(result.inSWR){
-    alertEl.innerHTML='<div class="alert alert-warn"><div class="alert-lbl">ASCE 7 Special Wind Region</div>This point falls inside a mapped Special Wind Region. The displayed value is still useful for screening, but local AHJ-specific or region-specific requirements must be verified before design.</div>';
-    return;
+  if(!blocks.length){
+    blocks.push('<div class="alert alert-good"><div class="alert-lbl">Standard Mapped Region</div>No special wind region flag was detected at this point. Use the mapped value as a preliminary screening input, then confirm project-specific design criteria in the adopted code.</div>');
   }
-  if(result.hurricane){
-    alertEl.innerHTML='<div class="alert alert-info"><div class="alert-lbl">Hurricane-Prone Region</div>This point is on the hurricane-prone side of the ASCE boundary. Review wind-borne debris triggers, component approvals, and envelope requirements with the governing code and AHJ.</div>';
-    return;
-  }
-  alertEl.innerHTML='<div class="alert alert-good"><div class="alert-lbl">Standard Mapped Region</div>No special wind region flag was detected at this point. Use the mapped value as a preliminary screening input, then confirm project-specific design criteria in the adopted code.</div>';
+  alertEl.innerHTML=blocks.join('');
 }
+
 
 function updateComparison(result){
   const max=210;
+  // Wind-borne debris screening uses the ASCE Risk Category II value.
+  const screeningSpeed=result.mapped;
   document.getElementById('bInland').style.width=((115/max)*100)+'%';
   document.getElementById('bInland').textContent='115';
   document.getElementById('bSite').style.width=((result.displaySpeed/max)*100)+'%';
-  document.getElementById('bSite').textContent=result.displaySpeed;
+  document.getElementById('bSite').textContent=formatMph(result.displaySpeed);
   document.getElementById('bThreshold').style.width=((result.threshold/max)*100)+'%';
-  document.getElementById('bThreshold').textContent=String(result.threshold);
-  document.getElementById('thresholdLabel').textContent=result.threshold===130?'Hurricane/WBD Trigger':'WBD Trigger';
+  document.getElementById('bThreshold').textContent=formatMph(result.threshold);
+  document.getElementById('thresholdLabel').textContent=result.hurricaneStatus==='no'?'WBD Trigger (hurricane-prone regions only)':'Hurricane/WBD Trigger';
   const note=document.getElementById('rCompNote');
-  if(result.displaySpeed>=result.threshold){
-    note.textContent='This site meets or exceeds the wind-borne debris threshold.';
+  if(!result.verified){
+    note.textContent='Offline upper-bound estimate. Hurricane-prone and wind-borne debris status must be confirmed with a live ASCE lookup.';
     note.style.color='#dc2626';
+  }else if(result.hurricaneStatus==='yes'&&screeningSpeed>=result.threshold){
+    note.textContent='This site meets or exceeds the wind-borne debris screening threshold for this hurricane-prone region.';
+    note.style.color='#dc2626';
+  }else if(result.hurricaneStatus==='verify'&&screeningSpeed>=result.threshold){
+    note.textContent='Hurricane-prone status must be verified. If the site is hurricane-prone it meets or exceeds the wind-borne debris screening threshold.';
+    note.style.color='#dc2626';
+  }else if(result.hurricaneStatus==='no'&&result.displaySpeed>=140){
+    note.textContent='High wind speed, but wind-borne debris provisions apply only within hurricane-prone regions (ASCE 7 Sec. 26.12.3.1).';
+    note.style.color='#c2410c';
   }else if(result.displaySpeed>=140){
     note.textContent='This site is above the common inland baseline and near debris-region thresholds.';
     note.style.color='#c2410c';
@@ -677,18 +995,17 @@ function updateComparison(result){
   }
 }
 
+
 function renderRiskTable(result){
   const table=document.getElementById('rcTable');
+  // ASCE 7-22 has a separate map for each Risk Category: III is the
+  // 1700-year map and IV the 3000-year map (the row was labelled "III-IV").
   table.innerHTML='<tr><th>Risk Cat</th><th>Basis</th><th>Vult (mph)</th></tr>';
-  table.innerHTML+='<tr><td>I</td><td>300-yr</td><td>'+result.riskTable.I+'</td></tr>';
-  table.innerHTML+='<tr class="active"><td>II</td><td>700-yr</td><td>'+result.riskTable.II+'</td></tr>';
-  table.innerHTML+='<tr><td>III-IV</td><td>1700-yr</td><td>'+result.riskTable['III-IV']+'</td></tr>';
-  table.innerHTML+='<tr><td>IV</td><td>3000-yr</td><td>'+result.riskTable.IV+'</td></tr>';
-  document.getElementById('rcNote').textContent=result.riskTable.basis
-    ? result.riskTable.basis+'.'
-    : (result.riskTable.raw
-      ? 'Pulled live from the public ASCE 7-22 GIS service.'
-      : 'Estimated from the provided risk-category conversion table because the live service was unavailable.');
+  table.innerHTML+='<tr><td>I</td><td>300-yr</td><td>'+formatMph(result.riskTable.I)+'</td></tr>';
+  table.innerHTML+='<tr class="active"><td>II</td><td>700-yr</td><td>'+formatMph(result.riskTable.II)+'</td></tr>';
+  table.innerHTML+='<tr><td>III</td><td>1700-yr</td><td>'+formatMph(result.riskTable['III-IV'])+'</td></tr>';
+  table.innerHTML+='<tr><td>IV</td><td>3000-yr</td><td>'+formatMph(result.riskTable.IV)+'</td></tr>';
+  document.getElementById('rcNote').textContent=(result.riskTable.basis||'Not available')+'.';
 }
 
 function updateCta(result){
@@ -706,23 +1023,37 @@ function updateCta(result){
   }
 }
 
+
+function showUnsupported(result,address){
+  document.getElementById('loading').classList.remove('on');
+  document.getElementById('resultPanel').style.display='none';
+  document.getElementById('ctaSection').style.display='none';
+  document.getElementById('emptyState').style.display='block';
+  const where=(address?escapeHtml(address)+' ':'')+'('+formatCoord(result.lat,result.lng)+')';
+  const box=document.getElementById('inlineError');
+  box.classList.add('on');
+  box.innerHTML='<div class="alert alert-danger"><div class="alert-lbl">'+escapeHtml(result.unsupportedTitle)+'</div>'+escapeHtml(result.unsupportedMessage)+'<br>'+where+'</div>';
+}
+
 function showResult(result,address){
   clearInlineError();
+  if(result.unsupported){showUnsupported(result,address);return;}
   document.getElementById('emptyState').style.display='none';
   document.getElementById('loading').classList.remove('on');
   document.getElementById('resultPanel').style.display='block';
   document.getElementById('ctaSection').style.display='block';
-  const coord=result.lat.toFixed(4)+'°N, '+Math.abs(result.lng).toFixed(4)+'°W';
-  document.getElementById('rLoc').innerHTML=address?'<span>'+address+'</span><br>'+coord:'<span>'+coord+'</span>';
-  document.getElementById('rMapped').textContent=result.mapped+' mph';
-  document.getElementById('rMappedNote').textContent=result.lookupNote+'. Rounded to the nearest 5 mph for display.';
-  document.getElementById('rSpeed').textContent=result.displaySpeed;
+  const coord=formatCoord(result.lat,result.lng);
+  document.getElementById('rLoc').innerHTML=address?'<span>'+escapeHtml(address)+'</span><br>'+coord:'<span>'+coord+'</span>';
+  document.getElementById('rMappedLbl').textContent=result.verified?'Mapped Wind Speed (ASCE 7-22, Risk Category II)':'Offline Estimate (unverified, not an ASCE lookup)';
+  document.getElementById('rMapped').textContent=formatMph(result.mapped)+' mph';
+  document.getElementById('rMappedNote').textContent=result.lookupNote+'. Displayed to the nearest 1 mph.';
+  document.getElementById('rSpeed').textContent=formatMph(result.displaySpeed);
   document.getElementById('rSpeedSrc').textContent=result.sourceDetail;
   document.getElementById('rSourceKind').textContent=result.sourceKind;
-  document.getElementById('rSourceKind').style.color=result.sourceKind==='Live ASCE'?'#059669':'#d97706';
+  document.getElementById('rSourceKind').style.color=result.sourceKind==='Live ASCE'?'#059669':'#dc2626';
   setFlag('rSWR',result.inSWR,'#dc2626');
-  setFlag('rHurricane',result.hurricane,'#dc2626');
-  setFlag('rWBD',result.wbd,'#dc2626');
+  setStatusFlag('rHurricane',result.hurricaneStatus);
+  setStatusFlag('rWBD',result.wbdStatus);
   const coloradoEl=document.getElementById('rColorado');
   coloradoEl.textContent=result.colorado?'Yes':'No';
   coloradoEl.style.color=result.colorado?'#e8722a':'#059669';
@@ -777,16 +1108,20 @@ async function setupAutocomplete(){
   }
 }
 
+
 async function geocode(address){
   const url='https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q='+encodeURIComponent(address);
-  const response=await fetch(url,{headers:{Accept:'application/json'}});
+  const response=await fetchWithTimeout(url,{headers:{Accept:'application/json'}});
   if(!response.ok){throw new Error('Geocoding failed');}
   const json=await response.json();
   if(!json||!json.length){return null;}
   return {lat:Number(json[0].lat),lng:Number(json[0].lon),display:json[0].display_name};
 }
 
+
 async function go(lat,lng,address){
+  // Review 06: only the newest request may update the panel.
+  const seq=++requestSeq;
   clearInlineError();
   if(marker){map.removeLayer(marker);}
   marker=L.marker([lat,lng],{
@@ -802,8 +1137,10 @@ async function go(lat,lng,address){
   document.getElementById('loading').classList.add('on');
   try{
     const result=await resolveLocation(lat,lng);
+    if(seq!==requestSeq){return;}
     showResult(result,address);
   }catch(error){
+    if(seq!==requestSeq){return;}
     document.getElementById('loading').classList.remove('on');
     document.getElementById('emptyState').style.display='block';
     showInlineError('Lookup failed for that point. Try a nearby land location or verify the address.');
@@ -811,33 +1148,62 @@ async function go(lat,lng,address){
 }
 
 document.addEventListener('DOMContentLoaded',function(){
-  initMap();
+});
+
+async function boot(){
+  if(booted){return;}
+  booted=true;
+  try{
+    ensureLeafletAssets();
+    await loadLeafletScript();
+    initMap();
+  }catch(error){
+    showInlineError('The interactive map library did not load inside the site builder. The most reliable fix is to host this tool as a standalone page or iframe.');
+    return;
+  }
   setupAutocomplete();
-  document.getElementById('printBtn').addEventListener('click',function(){window.print();});
-  document.getElementById('addrInput').addEventListener('keydown',async function(e){
-    if(e.key!=='Enter'){return;}
-    const value=e.target.value.trim();
-    if(!value){return;}
-    clearInlineError();
-    document.getElementById('emptyState').style.display='none';
-    document.getElementById('resultPanel').style.display='none';
-    document.getElementById('loading').classList.add('on');
-    try{
-      const g=await geocode(value);
-      if(g){
-        go(g.lat,g.lng,g.display);
-      }else{
+  const printBtn=document.getElementById('printBtn');
+  if(printBtn&&!printBtn.dataset.bound){
+    printBtn.dataset.bound='1';
+    printBtn.addEventListener('click',function(){window.print();});
+  }
+  const input=document.getElementById('addrInput');
+  if(input&&!input.dataset.bound){
+    input.dataset.bound='1';
+    input.addEventListener('keydown',async function(e){
+      if(e.key!=='Enter'){return;}
+      const value=e.target.value.trim();
+      if(!value){return;}
+      clearInlineError();
+      document.getElementById('emptyState').style.display='none';
+      document.getElementById('resultPanel').style.display='none';
+      document.getElementById('loading').classList.add('on');
+      const seq=++requestSeq;
+      try{
+        const g=await geocode(value);
+        if(seq!==requestSeq){return;}
+        if(g){
+          go(g.lat,g.lng,g.display);
+        }else{
+          document.getElementById('loading').classList.remove('on');
+          document.getElementById('emptyState').style.display='block';
+          showInlineError('Address not found. Try a more specific U.S. address.');
+        }
+      }catch(error){
+        if(seq!==requestSeq){return;}
         document.getElementById('loading').classList.remove('on');
         document.getElementById('emptyState').style.display='block';
-        showInlineError('Address not found. Try a more specific U.S. address.');
+        showInlineError('Geocoding error. Try clicking the map instead.');
       }
-    }catch(error){
-      document.getElementById('loading').classList.remove('on');
-      document.getElementById('emptyState').style.display='block';
-      showInlineError('Geocoding error. Try clicking the map instead.');
-    }
-  });
-});
+    });
+  }
+}
+
+if(document.readyState==='loading'){
+  document.addEventListener('DOMContentLoaded',boot,{once:true});
+}else{
+  boot();
+}
 </script>
 </body>
 </html>

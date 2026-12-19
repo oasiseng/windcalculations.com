@@ -22,7 +22,7 @@ If you want to see the finished experience before deploying or editing anything,
 ## Why this tool matters
 
 - Nationwide ASCE 7-22 mapped wind speed lookup in a single lightweight HTML file
-- Live public ASCE GIS raster lookups with local contour fallback when the service is unavailable
+- Live public ASCE GIS raster lookups. Where the service reports no data the tool shows no value. When the service cannot be reached it shows an offline upper-bound estimate, marked unverified and not for design
 - Special Wind Region, hurricane-prone region, and wind-borne debris checks
 - Colorado Front Range overlay logic for locations where the local overlay governs
 - Branded, mobile-friendly, client-facing presentation suitable for lead generation and preliminary screening
@@ -53,6 +53,16 @@ window.WIND_TOOL_CONFIG = {
 ```
 
 Do not commit live API keys into git. Browser keys should be domain-restricted and API-restricted in Google Cloud.
+
+## Tests
+
+```
+node --test wind-speed-tool/tests/review06.test.cjs
+```
+
+Node 18 or later, no dependencies, no network. The tests run the page's inline script in `node:vm` with a mocked ASCE service. Run them after every regeneration with the build script: they check that `source/nationwide_template.html` plus the embedded data reproduces `public/nationwide-wind-tool.html`, that the Risk Category IV service is the customary-unit (mph) one, and that the Colorado overlay contours match `tools/colorado-wind/colorado-gust-map.kmz`.
+
+`window.WIND_TOOL_CONFIG.lookupTimeoutMs` sets how long the page waits for the ASCE service (default 8000 ms).
 
 ## Deployment note
 

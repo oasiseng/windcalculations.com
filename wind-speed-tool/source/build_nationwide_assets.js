@@ -27,7 +27,11 @@ const SERVICES = {
   },
   RC_IV: {
     label: 'Risk Category IV',
-    base: 'https://gis.asce.org/arcgis/rest/services/ASCE722/w2022_Tile_RC_IV_SI/MapServer',
+    // Review 06: this was w2022_Tile_RC_IV_SI. That service's "Wind Speed CONUS (Vmph)"
+    // raster actually returns metres per second (78.56 at Gulfport MS, where the
+    // customary service below returns 175.73 mph), so every Risk Category IV lookup
+    // failed the 85-300 mph check and the whole live lookup was discarded.
+    base: 'https://gis.asce.org/arcgis/rest/services/ASCE722/w2022_Tile_RC_IV/MapServer',
     contourFile: 'wind_contours_RC_IV.geojson',
   },
 };

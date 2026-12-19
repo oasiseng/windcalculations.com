@@ -53,8 +53,10 @@ used in the Colorado Front Range Wind Speed Tool.
 
 ### How we used it
 - Extracted the 700-yr contour polylines using Python XML parsing.
-- Simplified point density (every 2nd-4th point) to reduce file size while
-  maintaining contour shape fidelity.
+- Every vertex of the 700-yr LineStrings is kept (coordinates rounded to 4
+  decimals). Until Review 06 the points were thinned, which moved the 165 mph
+  contour up to 24.8 km from the KMZ line and dropped the east branch of the
+  225 mph contour.
 - Embedded coordinates directly in the HTML tool as JavaScript arrays.
 - Total extracted: 7 contour lines, ~500 coordinate points.
 
@@ -113,7 +115,9 @@ for the designer's engineering knowledge and professional judgment."
   Other Structures
 - **Publisher:** American Society of Civil Engineers
 - **Key sections referenced:**
-  - §26.5.3 — Special Wind Regions: AHJ shall adjust mapped values
+  - §26.5.3 — cited by SEAC (2019, 2025) as allowing regional climatic data to
+    set design wind speeds. Confirm section numbers and titles against the
+    standard.
   - §26.9 — Ground Elevation Factor (Ke)
   - §26.12.3 — Wind-Borne Debris Regions (Boulder is NOT in one)
   - Chapter 26 — Wind Loads general provisions
@@ -126,7 +130,10 @@ for the designer's engineering knowledge and professional judgment."
 - **Source:** City of Boulder building code amendments, plan review practice
 - **Broadway divide:** Wind speeds split by Broadway Ave (~longitude -105.283)
   - West of Broadway: high wind zone (foothills/Chinook exposure)
-  - East of Broadway: standard zone
+  - East of Broadway: 150 mph for Risk Category II
+  - The City of Boulder publishes 150 mph east of Broadway and 165 mph west of Broadway for Risk Category II
+    (140 / 150 / 160 mph east and 155 / 165 / 175 mph west for Risk Categories I / II / III and IV).
+    Confirm against the current B.R.C. 10-5-2 before use.
 - **Note:** Specific ordinance values (140-175 mph range) vary by adoption cycle.
   Always confirm current values with the City of Boulder Building Services Division.
 - **Related blog post:** https://windcalculations.com/boulder-colorado-wind-load-and-permitting-guide
@@ -138,9 +145,9 @@ for the designer's engineering knowledge and professional judgment."
 
 - All contour coordinates are directly from the SEAC/CPP KMZ file — no manual
   digitization or approximation of contour positions.
-- Point simplification (thinning) was applied only for file size reduction;
-  contour shape accuracy is preserved.
+- No point thinning: the embedded arrays are within 30 m of the KMZ 700-yr
+  lines, checked by `tests/review06-boulder.test.cjs`.
 - The interpolation algorithm (linear between contours at a given latitude) is
   consistent with standard engineering practice for reading between map contours.
-- The tool rounds interpolated values to the nearest 5 mph, consistent with
-  ASCE convention for mapped wind speeds.
+- The tool shows interpolated values to the nearest 1 mph and reports no value
+  outside the contours.

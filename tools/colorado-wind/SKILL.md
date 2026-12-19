@@ -64,7 +64,8 @@ If the site is within City of Boulder limits (approx lat 39.955–40.095, lng -1
   - Plan reviewers are strict — do NOT use lower values without justification
 
 - **East of Broadway Ave** (lng > -105.283): STANDARD ZONE
-  - Minimum per SEAC map interpolation (typically ~140 mph in central Boulder)
+  - City of Boulder published value: 150 mph for Risk Category II (confirm against the current B.R.C. 10-5-2)
+  - SEAC map interpolation gives about 152–167 mph east of Broadway inside the city
   - Still within Special Wind Region — products must meet calculated design pressures
 
 **Governing speed = max(SEAC interpolated value, Boulder local requirement)**
@@ -83,7 +84,8 @@ Use the SEAC conversion table:
 | 225 | 245 | 210 | 255 |
 
 Conversion formula: Frc = 0.36 + 0.10 × ln(12T), where T = return period in years.
-Values rounded to nearest 5 mph per ASCE convention.
+Table values are rounded to the nearest 5 mph (Peterka 2013). For a site between two contour values, interpolate linearly between the rows.
+The 1700-yr column is Risk Category III and IV under ASCE 7-10; the 3000-yr column is Risk Category IV under ASCE 7-16 and 7-22 (SEAC 2019, 2025).
 
 ### Step 5: Note Ke elevation factor (optional)
 ASCE 7-22 §26.9 allows reduction of wind pressures at altitude via Ke:
@@ -153,7 +155,7 @@ ASCE 7-22 §26.9 allows reduction of wind pressures at altitude via Ke:
 
 4. **ASCE 7-22** — Minimum Design Loads and Associated Criteria for Buildings
    and Other Structures. Chapter 26: Wind Loads.
-   - §26.5.3: Special Wind Regions — AHJ shall adjust values
+   - §26.5.3: cited by SEAC (2019, 2025) as allowing regional climatic data to set design wind speeds (confirm section numbers and titles against the standard)
    - §26.9: Ground Elevation Factor (Ke)
    - §26.12.3: Wind-Borne Debris Regions
 
