@@ -475,7 +475,7 @@ function validateInputs(d){
   if(!(d.eps>0&&d.eps<=1)) bad.push('Solid/gross ratio ε must be greater than zero and not more than 1.0');
   if(d.z<0) bad.push('Elevation of base above grade z cannot be negative');
   if(d.useGuard){ pos(d.P200,'Concentrated guard load'); pos(d.q50,'Uniform guard load'); }
-  pos(d.fty,'Fty'); pos(d.fsy,'Fsy'); pos(d.fu,'Fu');
+  pos(d.fty,'Fty'); pos(d.fsy,'Fsy'); pos(d.fu,'Fu'); pos(d.defl,'Deflection limit L/');
   [['Rail',d.rail_sec],['Post',d.post_sec]].forEach(([n,s])=>{
     if(!(s&&s.A>0&&s.I>0&&s.Sb>0&&s.H>0)) bad.push(n+' section properties (A, I, S and depth) must all be greater than zero');
   });
@@ -542,7 +542,7 @@ function computeAll(d){
   
   const postI = post.eff.I;
   post.I_used = postI;
-  post.defl=post.V_wind*Math.pow(d.H,3)/(8*Ey*1000*postI) + (d.useGuard?d.P200*Math.pow(d.H,3)/(3*Ey*1000*postI):0);
+  post.defl=post.V_wind*Math.pow(d.H,3)/(8*Ey*1000*postI) + (d.useGuard?Math.max(d.P200,post.F_50)*Math.pow(d.H,3)/(3*Ey*1000*postI):0);   // larger of 200 lb and 50 plf x L
   post.deflSpan = 2*d.H;
   post.deflLimit=post.deflSpan/post.defl;
 
@@ -665,8 +665,8 @@ function applyTypePreset(){
 }
 function applyAlloy(){
   const a=document.getElementById('f_alloy').value;
-  if(a==='6063'){document.getElementById('f_fty').value=25;document.getElementById('f_fu').value=30;}
-  else{document.getElementById('f_fty').value=35;document.getElementById('f_fu').value=42;}
+  if(a==='6063'){document.getElementById('f_fty').value=25;document.getElementById('f_fsy').value=15;document.getElementById('f_fu').value=30;}
+  else{document.getElementById('f_fty').value=35;document.getElementById('f_fsy').value=24;document.getElementById('f_fu').value=42;}
   render();
 }
 
@@ -684,6 +684,10 @@ function saveState(){
 function loadState(file){
   const r=new FileReader();
   r.onload=e=>{try{const s=JSON.parse(e.target.result);
+    // Files saved by earlier versions have no elevation and no anchor source. Without this reset the
+    // previous job's elevation and ESR reference would stay on screen and be credited to this one.
+    document.getElementById('f_z').value='0';
+    document.getElementById('f_anchorSource').value='';
     if(s.fields)Object.entries(s.fields).forEach(([k,v])=>{const el=document.getElementById('f_'+k);if(el)el.value=v;});
     if(s.bools)Object.entries(s.bools).forEach(([k,v])=>{const el=document.getElementById('f_'+k);if(el)el.checked=!!v;});
     if(s.sections)Object.entries(s.sections).forEach(([k,v])=>{const el=document.getElementById('f_'+k);if(el)el.value=v;});

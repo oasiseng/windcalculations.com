@@ -250,3 +250,17 @@ test('regression: the entered substrate note and glazing note reach the results'
   assert.match(c.text('results'), /SYNTHETIC SUBSTRATE NOTE 123/);
   assert.match(c.text('results'), /SYNTHETIC GLAZING NOTE 456/);
 });
+test('regression: guard post deflection uses the larger of 200 lb and 50 plf x post spacing', () => {
+  for (const L of [36, 96]) {
+    const c = h.load(TOOL);
+    c.set('f_type', 'post'); c.set('f_postL', L);
+    const d = c.form(), R = c.compute(), EI = d.E * 1000 * R.post.sec.I;
+    const P = Math.max(200, 50 * L / 12);
+    near(R.post.defl, R.post.V_wind * d.postH ** 3 / (8 * EI) + P * d.postH ** 3 / (3 * EI), 1e-9, `L = ${L} in: post deflection (in)`);
+  }
+});
+test('regression: a blank stand-off projection gives no verdict', () => { const c = h.load(TOOL); c.set('f_so_e', ''); mustBeBlocked(c, 'stand-off projection blank'); });
+test('regression: the mounting plate line says it takes one anchor over the entered width', () => {
+  const c = h.load(TOOL);
+  assert.match(c.lines('results').find((v) => /Mounting plate thickness/.test(v.line)).line, /one anchor over the entered plate width/);
+});

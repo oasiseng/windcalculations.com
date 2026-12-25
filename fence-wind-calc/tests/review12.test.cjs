@@ -284,3 +284,40 @@ test('control: the harness solver reproduces closed-form statics (1/8, 5/4, 1/10
   r = h.continuousBeam([1], [0], [{ span: 0, a: 0.5, P: 1 }]); near(r.maxAbsM, 0.25, 1e-6, 'PL/4');
   r = h.continuousBeam([1, 1], [0, 0], [{ span: 0, a: 0.5, P: 1 }]); near(r.M[1], -3 / 32, 1e-12, '2-span point M_B');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Saved files, deflection and alloy
+// ---------------------------------------------------------------------------------------------
+const loadFile = (c, saved) => {
+  c.ctx.FileReader = function FileReader() { this.readAsText = () => this.onload({ target: { result: JSON.stringify(saved) } }); };
+  c.ctx.loadState({});
+};
+test('regression: a file saved by an earlier version does not inherit the previous job\'s elevation or anchor source', () => {
+  const c = h.load(TOOL);
+  c.setMany({ f_z: 100, f_anchorSource: 'SYNTHETIC ESR FOR ANOTHER JOB' });
+  loadFile(c, { fields: { project: 'Old job', H: '53', L: '50' } });
+  assert.equal(c.form().z, 0);
+  assert.equal(String(c.form().anchorSource || ''), '');
+  assert.ok(anchorLines(c).every((v) => v.verdict === DEMAND), 'anchors must be demand-only without a source in the file');
+  loadFile(c, { fields: { z: '40', anchorSource: 'SYNTHETIC SOURCE' } });
+  assert.equal(c.form().z, 40); assert.equal(c.form().anchorSource, 'SYNTHETIC SOURCE');
+});
+test('regression: guard post deflection uses the larger of 200 lb and 50 plf x post spacing', () => {
+  for (const L of [36, 96]) {
+    const c = h.load(TOOL);
+    c.set('f_type', 'guard'); c.set('f_L', L);
+    const d = c.form(), R = c.compute(), EI = 10100 * 1000 * R.post.I_used;
+    const P = Math.max(200, 50 * L / 12);
+    near(R.post.defl, R.post.V_wind * d.H ** 3 / (8 * EI) + P * d.H ** 3 / (3 * EI), 1e-9, `L = ${L} in: post deflection (in)`);
+  }
+});
+test('regression: choosing 6063 also changes the shear yield, and choosing 6061 restores it', () => {
+  const c = h.load(TOOL);
+  c.set('f_alloy', '6063'); assert.equal(c.form().fsy, 15);
+  c.set('f_alloy', '6061'); assert.equal(c.form().fsy, 24);
+});
+test('regression: a loaded file with an unlisted deflection limit gives no report instead of L/0', () => {
+  const c = h.load(TOOL);
+  loadFile(c, { fields: { defl: '0' } });
+  mustBeBlocked(c, 'deflection limit 0');
+});

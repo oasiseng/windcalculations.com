@@ -510,7 +510,7 @@ function validateInputs(d){
   pos(d.a_sp,'Anchor tension lever arm a');
   if(hasAnchorCapacity(d)){ pos(d.a_T,'Nominal anchor tension Rn'); pos(d.a_V,'Nominal anchor shear Vn'); pos(d.a_omega,'Anchor omega'); }
   if(d.supportMode!=='post'){
-    pos(d.so_d,'Stand-off diameter'); pos(d.so_vsp,'Stand-off vertical couple c'); count(d.so_nt,'Stand-offs in tension'); pos(d.so_Fy,'Stand-off Fy');
+    pos(d.so_d,'Stand-off diameter'); pos(d.so_e,'Stand-off projection'); pos(d.so_vsp,'Stand-off vertical couple c'); count(d.so_nt,'Stand-offs in tension'); pos(d.so_Fy,'Stand-off Fy');
     pos(d.plate_t,'Plate thickness'); pos(d.plate_b,'Plate effective width'); pos(d.plate_arm,'Plate arm'); pos(d.plate_Fy,'Plate Fy');
   }
   if(d.usePost||d.useCrossbar){ pos(d.E,'E'); pos(d.fty,'Fty'); pos(d.fsy,'Fsy'); pos(d.fbCoeff,'Post/crossbar bending factor'); pos(d.defl,'Deflection limit L/'); }
@@ -748,10 +748,10 @@ function computePost(d,wind){
   post.gov=gov.name; post.M=gov.M; post.V=gov.V;
   post.Fb=post.M/(Math.max(0.0001,post.sec.Sb)*1000);
   post.Fv=post.V/(Math.max(0.0001,post.sec.A)*1000);
-  const F50=d.useGuard?d.q50*(d.postL/12):0;
+  const Fguard=d.useGuard?Math.max(d.q50*(d.postL/12),d.P200):0;   // larger of 50 plf x L and 200 lb
   const windDeflDen=kdist===3?30:8;
   post.defl=post.V_wind*Math.pow(d.postH,3)/(windDeflDen*E*1000*Math.max(0.0001,post.sec.I))+
-    F50*Math.pow(d.postH,3)/(3*E*1000*Math.max(0.0001,post.sec.I));
+    Fguard*Math.pow(d.postH,3)/(3*E*1000*Math.max(0.0001,post.sec.I));
   post.deflAllow=2*d.postH/Math.max(1,d.defl);
   post.allowFb=allowFb; post.allowFv=allowFv;
   const govA=post.cases.slice().sort((a,b)=>anchorScore(b.anchor)-anchorScore(a.anchor))[0];
@@ -1176,7 +1176,7 @@ function renderChecked(){
       '</table>'+
       checkLine('Stand-off combined normal F_a + F_b',st.standoff.Fcomb,st.standoff.allowFb,num(st.standoff.Fcomb,2)+' ksi',num(st.standoff.allowFb,1)+' ksi')+
       checkLine('Stand-off shear',st.standoff.Fv,st.standoff.allowFv,num(st.standoff.Fv,2)+' ksi',num(st.standoff.allowFv,1)+' ksi')+
-      checkLine('Mounting plate thickness',g.plate.tReq,d.plate_t,num(g.plate.tReq,3)+' in','provided '+num(d.plate_t,3)+' in');
+      checkLine('Mounting plate thickness (one anchor over the entered plate width)',g.plate.tReq,d.plate_t,num(g.plate.tReq,3)+' in','provided '+num(d.plate_t,3)+' in');
   document.getElementById('results').innerHTML=
     '<div class="results-shell">'+
       '<div class="web-hero"><h2>Preliminary Glass Railing Results</h2>'+
