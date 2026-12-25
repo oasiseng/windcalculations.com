@@ -98,6 +98,13 @@
   .check-line .verdict{font-weight:700;white-space:nowrap;}
   .check-line .verdict.pass{color:var(--pass);}
   .check-line .verdict.fail{color:var(--fail);}
+  .cap-missing{font-weight:700;color:var(--fail);font-family:var(--font-mono);font-size:9.5pt;margin:0.4rem 0;}
+  .flag-box{border:1.5px solid #b85c00;border-left:5px solid #b85c00;border-radius:6px;background:#fff7ee;padding:0.5rem 0.7rem;margin:0.6rem 0;font-size:9.5pt;color:#5a3510;}
+  .flag-box ul{margin:0.3rem 0 0;padding-left:1.1rem;}
+  .flag-box li{margin:0.15rem 0;}
+  .flag-pointer{font-size:9pt;font-weight:700;color:#b85c00;margin:0 0 0.4rem;}
+  .incomplete{border:2px solid var(--fail);border-radius:8px;background:#fdf1ef;padding:0.8rem 1rem;margin:0.5rem 0;color:#7a1f15;}
+  .incomplete h3{color:var(--fail);margin:0 0 0.4rem;}
   .section-props{font-family:var(--font-mono);font-size:9pt;background:#eef3f1;border:1px solid #cdddd6;border-radius:4px;padding:0.3rem 0.5rem;margin:0.3rem 0;}
   .note{font-size:9pt;font-style:italic;color:#555;margin:0.3rem 0;}
   .code-snip{font-size:9pt;background:#f7f6f2;border-left:3px solid var(--green);padding:0.4rem 0.6rem;margin:0.4rem 0;}
@@ -218,6 +225,7 @@
       <div class="field"><label>Risk Cat</label><select id="f_risk"><option>I</option><option selected>II</option><option>III</option><option>IV</option></select></div>
       <div class="field"><label>Exposure</label><select id="f_exp"><option value="B">B</option><option value="C" selected>C</option><option value="D">D</option></select></div>
     </div>
+    <div class="field"><label>Elevation of base above grade z (ft) <span class="hint">— 0 = on grade. For a balcony, deck or roof guard enter the walking-surface elevation; K<sub>z</sub> is taken at the top of the member (z + H), not less than 15 ft.</span></label><input type="number" id="f_z" value="0" min="0" step="1"></div>
     <div class="row-3">
       <div class="field"><label>Kd</label><input type="number" id="f_Kd" value="0.85" step="0.01"></div>
       <div class="field"><label>G = Gf</label><input type="number" id="f_Gf" value="0.85" step="0.01"></div>
@@ -225,13 +233,13 @@
     </div>
     <div class="row-3">
       <div class="field"><label>Iw</label><input type="number" id="f_Iw" value="1.00" step="0.01"></div>
-      <div class="field"><label>ε solid/gross <span id="epsHint" style="font-weight:400;color:var(--muted);font-size:0.6rem;">(Calc: --%)</span></label><input type="number" id="f_eps" value="0.30" step="0.01"></div>
+      <div class="field"><label>ε solid/gross <span id="epsHint" style="font-weight:400;color:var(--muted);font-size:0.6rem;">(Calc: --%)</span></label><input type="number" id="f_eps" value="0.36" step="0.01"></div>
       <div class="field"><label>Cf (Fig 29.3-1)</label><input type="number" id="f_Cf" value="1.40" step="0.05"></div>
     </div>
     <div class="field"><label>Post wind moment distribution</label>
       <select id="f_windk">
         <option value="2" selected>Uniform — M = (q/144)·L·H²/2 (standard mechanics)</option>
-        <option value="3">Triangular — M = (q/144)·L·H²/3 (reduced; safety boundary layer profile)</option>
+        <option value="3">Reduced — M = (q/144)·L·H²/3 (full force at H/3: pressure decreasing with height; needs PE justification)</option>
       </select>
     </div>
   </fieldset>
@@ -301,15 +309,16 @@
       <div class="field"><label>dia (in)</label><input type="number" id="f_a_d" value="0.25" step="0.0625"></div>
       <div class="field"><label>spacing a (in)</label><input type="number" id="f_a_sp" value="3.5" step="0.25"></div>
     </div>
-    <div class="row-3">
+    <div class="row-2">
       <div class="field"><label>embed L (in)</label><input type="number" id="f_a_L" value="2.75" step="0.25"></div>
-      <div class="field"><label>Ω</label><input type="number" id="f_a_omega" value="2.0" step="0.1"></div>
-      <div class="field"><label>n in tension</label><input type="number" id="f_a_nt" value="2" step="1"></div>
+      <div class="field"><label>n in tension</label><input type="number" id="f_a_nt" value="2" min="1" step="1"></div>
     </div>
     <div class="row-2">
       <div class="field"><label>Allow tension [T] (lb)</label><input type="number" id="f_a_T" value="1150" step="10"></div>
       <div class="field"><label>Allow shear [V] (lb)</label><input type="number" id="f_a_V" value="980" step="10"></div>
     </div>
+    <div class="field"><label>Anchor capacity source / reference</label><input type="text" id="f_anchorSource" value="" placeholder="Required to compare: ESR / FL / NOA no., table, f'c, edge distance"></div>
+    <p class="hint" style="margin:0 0 0.55rem;">[T] and [V] are compared only when a source is entered, and are used exactly as entered (already-reduced allowables; no safety factor is applied here). Substrate, embedment, diameter, edge distance and minimum anchor spacing are <strong>not</strong> evaluated as capacity conditions by this tool.</p>
     <div class="row-2">
       <div class="field"><label>Base plate t (in)</label><input type="number" id="f_bp_t" value="0.25" step="0.0625"></div>
       <div class="field"><label>Base plate width (in)</label><input type="number" id="f_bp_w" value="5.0" step="0.5"></div>
@@ -369,6 +378,17 @@
 </div>
 
 <script>
+// REVIEW 12 corrections (base: oasiseng/windcalculations.com@2d74e975, blob 32a85133). Search "REVIEW 12".
+//  1. Base plate thickness uses the whole tension row (nt x T), not one anchor's tension.
+//  2. Rail coefficients: two spans no longer use the three-span value; >= 4 spans use 3/28, 17/28;
+//     50 plf uses wL^2/8 for any span count; 200 lb shear is P.
+//  3. No verdict on incomplete input (blank / zero spacing, height, lever arm, section, nt > n).
+//  4. Anchors are demand-only until a capacity source is entered; the inert anchor safety-factor
+//     field is removed; the report no longer attributes [T], [V] to an ESR for the selected substrate.
+//  5. Wind: elevation of the base above grade is an input; default solidity is not below the
+//     geometry estimate; review flags are written into the report so that they print.
+// Not changed (PE REVIEW): code citations and edition, Cf and its figure, load combinations,
+// interaction exponent, welded / heat-affected base, composite action of the default sections.
 // SECTION LIBRARY (aluminum HSS tube & Extrusions).
 function rectTube(B,H,t){
   const A=B*H-(B-2*t)*(H-2*t);
@@ -413,32 +433,79 @@ const EXP={B:{coef:2.41,alpha:7.5,zg:3280},C:{coef:2.41,alpha:9.8,zg:2460},D:{co
 function Kz(z,exp){const e=EXP[exp]||EXP.C;return e.coef*Math.pow(Math.max(z,15)/e.zg,2/e.alpha);}
 
 function computeWind(d){
-  const hft=d.H/12;                                  
+  // REVIEW 12: Kz is taken at the top of the member above grade (base elevation z + member
+  // height). With z = 0 this is the previous behaviour (H/12, floored at 15 ft).
+  const zbase=Math.max(0,d.z||0);
+  const hft=zbase+d.H/12;
   const kz=Kz(hft,d.exp);
   const qh=0.00256*kz*d.Kzt*d.Kd*d.V*d.V;            
   const PA=0.6*Math.max(16, qh*d.Gf*d.Cf);          
   const qwind=d.eps*d.Iw*PA;                         
-  return {kz,qh,PA,qwind};
+  return {kz,qh,PA,qwind,zbase,zft:hft};
 }
 
-function railCoef(spans){ return spans>=2 ? {cM:0.1012,cV:0.6} : {cM:0.125,cV:0.5}; }
+// REVIEW 12: rail continuity coefficients (equal spans, prismatic, elastic).
+// Wind loads every span at once. Largest |M|/(wL^2) and shear/(wL) by span count:
+//   1 span 1/8, 1/2 ; 2 spans 1/8, 5/8 ; 3 spans 1/10, 6/10 ; 4 spans 3/28, 17/28.
+// Four spans governs every count >= 4. The previous 0.1012 is kept for exactly three spans
+// (it is not below 1/10); it was being applied to two spans and to four or more.
+function railCoef(spans){
+  if(spans>=4) return {cM:3/28,cV:17/28};
+  if(spans===3) return {cM:0.1012,cV:0.6};
+  if(spans===2) return {cM:0.125,cV:0.625};
+  return {cM:0.125,cV:0.5};
+}
+// The 50 plf guard load is a live load that can occupy any part of the rail. wL^2/8 and 5wL/8
+// are not exceeded by any loaded-span pattern on equal continuous spans (worst patterns:
+// 0.1167 wL^2 for 3 spans, 0.1205 wL^2 for 4). PE REVIEW: relax only if partial loading of the
+// guard line load is ruled out for the project.
+function railCoefLive(spans){ return spans>=2 ? {cM:0.125,cV:0.625} : {cM:0.125,cV:0.5}; }
+
+function hasAnchorSource(d){ return !!String(d.anchorSource||'').trim(); }
+
+// REVIEW 12: inputs that must be present before any verdict is issued. A blank field parses
+// to 0, and 0 spacing / height / section used to produce zero-demand "[Satisfactory]" lines.
+function validateInputs(d){
+  const bad=[];
+  const pos=(v,label)=>{ if(!(v>0)) bad.push(label+' must be greater than zero'); };
+  pos(d.V,'Wind speed V'); pos(d.H,'Height H'); pos(d.L,'Post spacing L');
+  if(!(Math.round(d.spans)>=1)) bad.push('Rail spans must be 1 or more');
+  pos(d.railTrib,'Rail tributary height');
+  pos(d.Kd,'Kd'); pos(d.Gf,'Gust factor G'); pos(d.Kzt,'Kzt'); pos(d.Iw,'Iw'); pos(d.Cf,'Force coefficient Cf');
+  if(!(d.eps>0&&d.eps<=1)) bad.push('Solid/gross ratio ε must be greater than zero and not more than 1.0');
+  if(d.z<0) bad.push('Elevation of base above grade z cannot be negative');
+  if(d.useGuard){ pos(d.P200,'Concentrated guard load'); pos(d.q50,'Uniform guard load'); }
+  pos(d.fty,'Fty'); pos(d.fsy,'Fsy'); pos(d.fu,'Fu');
+  [['Rail',d.rail_sec],['Post',d.post_sec]].forEach(([n,s])=>{
+    if(!(s&&s.A>0&&s.I>0&&s.Sb>0&&s.H>0)) bad.push(n+' section properties (A, I, S and depth) must all be greater than zero');
+  });
+  const n=Math.round(d.a_n), nt=Math.round(d.a_nt);
+  if(!(n>=1)) bad.push('Number of anchors must be 1 or more');
+  if(!(nt>=1)) bad.push('Anchors in tension must be 1 or more');
+  if(n>=1&&nt>n) bad.push('Anchors in tension ('+nt+') cannot exceed the number of anchors ('+n+')');
+  pos(d.a_sp,'Anchor spacing a'); pos(d.bp_t,'Base plate thickness'); pos(d.bp_w,'Base plate width');
+  if(hasAnchorSource(d)){ pos(d.a_T,'Allowable anchor tension [T]'); pos(d.a_V,'Allowable anchor shear [V]'); }
+  if(d.useFast){ if(!(Math.round(d.f_n)>=1)) bad.push('Number of fastener bolts must be 1 or more'); pos(d.f_d,'Fastener diameter'); pos(d.f_omega,'Fastener Ω'); pos(d.f_fu,'Fastener Fu'); }
+  return bad;
+}
 
 function computeAll(d){
   const wind=computeWind(d);
   const q=wind.qwind;                  
   const Fty=d.fty, fbFac=(d.fbfac>0?d.fbfac:0.75), allowFb=fbFac*Fty, allowFv=0.6*d.fsy, Ey=10100;
-  const rc=railCoef(Math.max(1,Math.round(d.spans)));
+  const nSpans=Math.max(1,Math.round(d.spans));
+  const rc=railCoef(nSpans), rcL=railCoefLive(nSpans);
 
   // ---- TOP RAIL (spans L horizontally) ----
   const wRail=(q/144)*d.railTrib;                    
-  const rail={};
+  const rail={nSpans,cM:rc.cM,cV:rc.cV};
   rail.M_wind=rc.cM*wRail*d.L*d.L;                   
   rail.V_wind=rc.cV*wRail*d.L;
   if(d.useGuard){
-    rail.M_50=rc.cM*(d.q50/12)*d.L*d.L;
-    rail.V_50=rc.cV*(d.q50/12)*d.L;
+    rail.M_50=rcL.cM*(d.q50/12)*d.L*d.L;
+    rail.V_50=rcL.cV*(d.q50/12)*d.L;
     rail.M_200=d.P200*d.L/4;                         
-    rail.V_200=d.P200/2;
+    rail.V_200=d.P200;                               // REVIEW 12: load placed next to a support (was P/2)
   } else { rail.M_50=0; rail.V_50=0; rail.M_200=0; rail.V_200=0; }
   rail.M=Math.max(rail.M_wind,rail.M_50,rail.M_200);
   rail.V=Math.max(rail.V_wind,rail.V_50,rail.V_200);
@@ -485,12 +552,17 @@ function computeAll(d){
   const nt=Math.max(1,Math.round(d.a_nt));
   const T=Math.max(0, Mbase/(nt*d.a_sp) - Pz/Math.max(1,d.a_n));   
   const Va=post.V/Math.max(1,d.a_n);                  
-  const inter=Math.pow(T/d.a_T,2)+Math.pow(Va/d.a_V,2);
+  // REVIEW 12: [T] and [V] are compared only when the user states where they come from.
+  const hasCap=hasAnchorSource(d);
+  const inter=hasCap?Math.pow(T/d.a_T,2)+Math.pow(Va/d.a_V,2):NaN;
   
   const armBP=Math.max(0.25, d.a_sp/2 - post.sec.H/2);   
-  const Bp=Math.max(1, d.bp_w||5);                        
-  const bp_treq=Math.sqrt(6*Math.abs(T)*armBP/(allowFb*1000*Bp))||0;
-  const anchor={Mbase,Pz,T,Va,inter,bp_treq};
+  const Bp=d.bp_w;
+  // REVIEW 12: the plate cantilevers from the post face to the anchor line and is bent by the
+  // whole tension row, nt x T, across the full plate width Bp (the nt factor was missing).
+  const rowT=nt*Math.abs(T);
+  const bp_treq=Math.sqrt(6*rowT*armBP/(allowFb*1000*Bp))||0;
+  const anchor={Mbase,Pz,T,Va,inter,bp_treq,hasCap,nt,rowT,armBP,Bp};
 
   // ---- OPTIONAL FASTENER ----
   let fast=null;
@@ -516,15 +588,15 @@ function computeAll(d){
   const epsHint = document.getElementById('epsHint');
   if(epsHint) epsHint.innerHTML = `(Calc: ${Math.round(eps_calc*100)}%)`;
 
-  return {wind,rail,post,anchor,fast,allowFb,allowFv};
+  return {wind,rail,post,anchor,fast,allowFb,allowFv,eps_calc};
 }
 
 // FORM I/O & CUSTOM SECTION LOGIC
-const NUM=['H','L','spans','nrails','vert_w','vert_sp','defl','P200','q50','P50','dl','V','Kd','Gf','Kzt','Iw','eps','Cf','windk',
-  'railTrib','a_n','a_d','a_sp','a_L','a_omega','a_nt','a_T','a_V','bp_t','bp_w','rail_insI','rail_insA','post_insI','post_insA',
+const NUM=['H','L','spans','nrails','vert_w','vert_sp','defl','P200','q50','P50','dl','V','z','Kd','Gf','Kzt','Iw','eps','Cf','windk',
+  'railTrib','a_n','a_d','a_sp','a_L','a_nt','a_T','a_V','bp_t','bp_w','rail_insI','rail_insA','post_insI','post_insA',
   'fbfac','f_n','f_d','f_omega','f_fu','fty','fsy','fu',
   'rail_c_A','rail_c_I','rail_c_S','rail_c_H','rail_c_t','post_c_A','post_c_I','post_c_S','post_c_H','post_c_t'];
-const TXT=['project','risk','exp','type','substrate','alloy','rail_c_name','post_c_name'];
+const TXT=['project','risk','exp','type','substrate','alloy','rail_c_name','post_c_name','anchorSource'];
 const BOOL=['useGuard','useFast','composite'];
 const SECSEL=['rail_sec','post_sec'];
 
@@ -539,12 +611,15 @@ function getSection(prefix){
   if(name === 'Custom User Input...'){
     return {
       name: document.getElementById('f_'+prefix+'_c_name').value || 'Custom Shape',
-      A: parseFloat(document.getElementById('f_'+prefix+'_c_A').value) || 0.01,
-      I: parseFloat(document.getElementById('f_'+prefix+'_c_I').value) || 0.01,
-      Sb: parseFloat(document.getElementById('f_'+prefix+'_c_S').value) || 0.01,
-      St: parseFloat(document.getElementById('f_'+prefix+'_c_S').value) || 0.01,
-      H: parseFloat(document.getElementById('f_'+prefix+'_c_H').value) || 1.0,
-      t: parseFloat(document.getElementById('f_'+prefix+'_c_t').value) || 0.125
+      // REVIEW 12: a blank property stays 0 so validateInputs() can stop the run; it used to be
+      // replaced silently by 0.01 (or 1.0 for depth).
+      A: parseFloat(document.getElementById('f_'+prefix+'_c_A').value) || 0,
+      I: parseFloat(document.getElementById('f_'+prefix+'_c_I').value) || 0,
+      Sb: parseFloat(document.getElementById('f_'+prefix+'_c_S').value) || 0,
+      St: parseFloat(document.getElementById('f_'+prefix+'_c_S').value) || 0,
+      H: parseFloat(document.getElementById('f_'+prefix+'_c_H').value) || 0,
+      t: parseFloat(document.getElementById('f_'+prefix+'_c_t').value) || 0.125,
+      custom: true
     };
   }
   return secByName(name);
@@ -574,7 +649,8 @@ function applyTypePreset(){
       set('f_H',53); set('f_L',50); set('f_nrails',3); 
       set('f_vert_w',1.0); set('f_vert_sp',4.875);
       set('f_defl',180); setChk('f_useGuard',false); 
-      set('f_eps', 0.30); set('f_a_d',0.25); set('f_a_L',2.75); set('f_a_T',1150); set('f_a_V',980);
+      // REVIEW 12: eps is not below the solidity of this layout (0.35 from the geometry; was 0.30)
+      set('f_eps', 0.36); set('f_a_d',0.25); set('f_a_L',2.75); set('f_a_T',1150); set('f_a_V',980);
       document.getElementById('f_rail_sec').value = 'HR-14 + HR-2 Composite Rail (Iy=0.448)';
       document.getElementById('f_post_sec').value = 'HR-4 + HR-2 Composite Post (Iy=0.578)';
   }
@@ -643,7 +719,7 @@ function elevationSVG(d){
   
   // Draw Vertical Pickets Layer
   if(d.vert_sp > 0 && d.vert_w > 0) {
-      const np = Math.floor(d.L / d.vert_sp);
+      const np = Math.min(400, Math.floor(d.L / d.vert_sp));   // REVIEW 12: drawing only; an extreme entry cannot stall the page
       [ [x0, x1], [x1, x2] ].forEach(bay => {
           const bayW = bay[1] - bay[0];
           const spacingPx = bayW / (np + 1);
@@ -655,7 +731,7 @@ function elevationSVG(d){
   }
 
   // Draw Horizontal Rails
-  const nr=Math.max(0,Math.round(d.nrails));
+  const nr=Math.min(60,Math.max(0,Math.round(d.nrails)));     // REVIEW 12: drawing only
   if(nr === 3) {
       // Common Pool Configuration (Top, Mid near top, Bottom)
       s+=`<line class="rail" x1="${x0+2}" y1="${top+14}" x2="${x2-2}" y2="${top+14}"/>`;
@@ -727,9 +803,43 @@ function checkLine(label,dem,allow,demDisp,allowDisp){
   return `<div class="check-line"><span class="formula">${label}: <strong>${demDisp}</strong> &lt; ${allowDisp}</span><span class="verdict ${ok?'pass':'fail'}">${ok?'[Satisfactory]':'[CHECK]'}</span></div>`;
 }
 
+function demandLine(label,demDisp,note){
+  return `<div class="check-line"><span class="formula">${label}: <strong>${demDisp}</strong>${note?' — '+note:''}</span><span class="verdict fail">[DEMAND ONLY]</span></div>`;
+}
+
+// REVIEW 12: if rendering fails for any reason the report says so. An earlier result is never
+// left on screen for inputs it does not belong to.
 function render(){
+  try{ renderChecked(); }
+  catch(err){
+    document.getElementById('report').innerHTML=`<div class="report-page"><div class="incomplete"><h3>CALCULATION ERROR — NO RESULT</h3>
+      <p>The page could not complete the calculation for the current inputs (${esc(err&&err.message?err.message:String(err))}). Nothing shown before this message applies to these inputs.</p></div></div>`;
+    document.getElementById('liveResult').innerHTML='<strong>Calculation error</strong> — no result.';
+    ['vizElev','vizSide','vizReadout'].forEach(id=>{const e=document.getElementById(id); if(e) e.innerHTML='';});
+  }
+}
+function renderChecked(){
   const d=readForm();
-  if(!d.V||!d.H){document.getElementById('report').innerHTML='<div class="empty-state">Enter wind speed and member height to render.</div>';return;}
+  // REVIEW 12: no verdict of any kind is issued on incomplete input. The notice is written into
+  // the report itself (the part that prints) and the live result and diagrams are cleared so
+  // that nothing from an earlier, complete run stays on screen.
+  const problems=validateInputs(d);
+  if(problems.length){
+    document.getElementById('report').innerHTML=`<div class="report-page">
+      <div class="incomplete"><h3>INPUT INCOMPLETE — NO RESULT</h3>
+      <p>No check has been run and nothing on this page is a design result. Correct the following and the report will render:</p>
+      <ul>${problems.map(p=>'<li>'+esc(p)+'</li>').join('')}</ul></div>
+      ${footer(d,'')}
+    </div>`;
+    document.getElementById('liveResult').innerHTML='<strong>Input incomplete</strong> — no result. '+esc(problems[0])+(problems.length>1?' (+'+(problems.length-1)+' more)':'')+'.';
+    document.getElementById('vizElev').innerHTML='';
+    document.getElementById('vizSide').innerHTML='';
+    document.getElementById('vizReadout').innerHTML='';
+    const wb0=document.getElementById('warnBanner');
+    wb0.classList.add('active');wb0.innerHTML='<strong>Input incomplete:</strong> '+problems.map(esc).join('; ')+'.';
+    const eh=document.getElementById('epsHint'); if(eh) eh.innerHTML='(Calc: --%)';
+    return;
+  }
   const R=computeAll(d);
   const w=R.wind;
 
@@ -744,11 +854,27 @@ function render(){
     `<strong>qh</strong>=${num(w.qh,1)} · <strong>PA</strong>=${num(w.PA,1)} · <strong>qwind</strong>=${num(w.qwind,1)} psf<br>`+
     `Rail M=${num(R.rail.M,0)} in-lb (gov ${R.rail.gov}) Fb=${num(R.rail.Fb,2)} ksi<br>`+
     `Post M=${num(R.post.M,0)} in-lb (gov ${R.post.gov}) Fb=${num(R.post.Fb,2)} ksi<br>`+
-    `Anchor T=${num(R.anchor.T,0)} lb, interaction=${num(R.anchor.inter,2)}`;
+    `Anchor T=${num(R.anchor.T,0)} lb, `+(R.anchor.hasCap?`interaction=${num(R.anchor.inter,2)}`:'capacity not verified');
 
+  // REVIEW 12: review flags. They are shown in the on-screen banner AND written into the report
+  // (page 2), because the form panel and its banner are hidden when the page is printed.
+  const flags=[];
+  if(d.type==='fence'&&d.H>72) flags.push('FBC 1616.2.1 covers fences ≤6 ft. Taller fences need full wind design — confirm method.');
+  if(d.type==='guard'&&!(w.zbase>0)) flags.push('Guard / balcony railing is evaluated at grade (Kz at the 15 ft floor). If the guard is on an elevated balcony, deck or roof, enter the elevation of the walking surface; the pressure basis for building-mounted guards needs PE confirmation.');
+  if(d.eps<R.eps_calc-0.005) flags.push('Entered solidity ε = '+num(d.eps,2)+' is below the solidity estimated from the entered geometry ('+num(R.eps_calc,2)+'). Wind load is proportional to ε.');
+  if(Math.round(d.windk)===3) flags.push('Reduced post wind moment selected: the full wind force is applied at H/3, which corresponds to pressure decreasing with height. This is not a uniform-pressure result and needs PE justification.');
+  if(!R.anchor.hasCap) flags.push('Anchor capacity not verified: no capacity source entered, so anchor tension and shear are reported as demand only.');
+  if(R.anchor.hasCap&&(d.a_T===1150||d.a_V===980)) flags.push('Anchor allowables are still the shipped placeholder values (1150 lb / 980 lb). Replace them with values from the cited source for the actual anchor, substrate, embedment, spacing and edge distance.');
+  [['Rail',d.rail_sec,1.0,0.5,0.5],['Post',d.post_sec,1.5,1.0,1.0]].forEach(([n,s,A0,I0,S0])=>{
+    if(s.custom&&s.A===A0&&s.I===I0&&s.Sb===S0) flags.push(n+' uses the custom-section placeholder properties (A='+A0+', I='+I0+', S='+S0+'). Enter the real section properties.');
+  });
   const wb=document.getElementById('warnBanner');
-  if(d.type==='fence'&&d.H>72){wb.classList.add('active');wb.innerHTML='<strong>Note:</strong> FBC 1616.2.1 covers fences ≤6 ft. Taller fences need full wind design — confirm method.';}
+  if(flags.length){wb.classList.add('active');wb.innerHTML='<strong>Review flags:</strong><br>'+flags.map(esc).join('<br>');}
   else{wb.classList.remove('active');wb.innerHTML='';}
+  const flagBox=flags.length
+    ? `<div class="flag-box"><strong>REVIEW FLAGS FOR THIS RUN (${flags.length})</strong><ul>${flags.map(f=>'<li>'+esc(f)+'</li>').join('')}</ul></div>`
+    : `<div class="flag-box" style="border-color:#1e7a3b;border-left-color:#1e7a3b;background:#f1f8f3;color:#173f24;"><strong>No calculator review flags are active for this run.</strong> This is still a preliminary screening result.</div>`;
+  const flagPointer=flags.length?`<p class="flag-pointer">⚠ ${flags.length} review flag${flags.length>1?'s':''} active for this run — listed on page 2.</p>`:'';
 
   const date=fmtDateUpper(d.date);
   const allowFb=R.allowFb, allowFv=R.allowFv;
@@ -812,24 +938,27 @@ function render(){
     <div class="code-snip"><span class="ref">1616.2.1 Fences.</span> Fences not exceeding 6 ft in height from grade may be designed for allowable wind speeds of 115 mph 3-second gust.</div>
     <div class="code-snip"><span class="ref">1616.3 Deflection (allowable).</span> Item 5 (brittle/hardening): L/360. Item 6 (other vertical/wall members): L/180. Item 9 (members supporting screens only): L/80. This calc uses <strong>L/${num(d.defl,0)}</strong>.</div>
     <p class="note">${guardNoteText}</p>
+    ${flagBox}
     ${footer(d,'2')}
   </div>`;
 
   // P4 WIND
-  const hft=d.H/12, EC=EXP[d.exp]||EXP.C;
+  const hft=w.zft, EC=EXP[d.exp]||EXP.C;
   const p4=`<div class="report-page">
     <h3 style="margin-top:0;">1. Wind Load (FBC 2023 &amp; ASCE 7-22)</h3>
     <table class="data-grid">
       <tr><td class="lbl">Basic wind speed</td><td class="sym">V</td><td class="eq">=</td><td class="val">${num(d.V,0)}</td><td class="unit">mph</td></tr>
       <tr><td class="lbl">Risk category</td><td class="eq"></td><td class="val">${esc(d.risk)}</td><td></td></tr>
       <tr><td class="lbl">Exposure</td><td class="eq"></td><td class="val">${esc(d.exp)}</td><td></td></tr>
-      <tr><td class="lbl">Height of railing</td><td class="sym">h</td><td class="eq">=</td><td class="val">${num(hft,1)}</td><td class="unit">ft</td></tr>
+      <tr><td class="lbl">Height of railing</td><td class="sym">H</td><td class="eq">=</td><td class="val">${num(d.H/12,1)}</td><td class="unit">ft</td></tr>
+      <tr><td class="lbl">Elevation of base above grade</td><td class="sym">z<sub>base</sub></td><td class="eq">=</td><td class="val">${num(w.zbase,1)}</td><td class="unit">ft</td></tr>
+      <tr><td class="lbl">Top of member above grade</td><td class="sym">z</td><td class="eq">=</td><td class="val">${num(hft,1)}</td><td class="unit">ft</td></tr>
       <tr><td class="lbl">Directionality</td><td class="sym">K<sub>d</sub></td><td class="eq">=</td><td class="val">${num(d.Kd,2)}</td><td></td></tr>
       <tr><td class="lbl">Gust effect factor</td><td class="sym">G=G<sub>f</sub></td><td class="eq">=</td><td class="val">${num(d.Gf,2)}</td><td></td></tr>
       <tr><td class="lbl">Topography</td><td class="sym">K<sub>zt</sub></td><td class="eq">=</td><td class="val">${num(d.Kzt,2)}</td><td></td></tr>
       <tr><td class="lbl">Importance</td><td class="sym">I<sub>w</sub></td><td class="eq">=</td><td class="val">${num(d.Iw,2)}</td><td></td></tr>
-      <tr><td class="lbl">Vel. press. coeff (Table 26.10-1)</td><td class="sym">K<sub>z</sub></td><td class="eq">=</td><td class="val">${num(w.kz,2)}</td><td class="unit">@ z=${num(hft,1)} ft</td></tr>
-      <tr><td class="lbl">Solid/gross ratio</td><td class="sym">ε</td><td class="eq">=</td><td class="val">${num(d.eps*100,0)}</td><td class="unit">%</td></tr>
+      <tr><td class="lbl">Vel. press. coeff (Table 26.10-1)</td><td class="sym">K<sub>z</sub></td><td class="eq">=</td><td class="val">${num(w.kz,2)}</td><td class="unit">@ z=${num(Math.max(hft,15),1)} ft</td></tr>
+      <tr><td class="lbl">Solid/gross ratio</td><td class="sym">ε</td><td class="eq">=</td><td class="val">${num(d.eps*100,0)}</td><td class="unit">% (geometry est. ${num(R.eps_calc*100,0)}%)</td></tr>
       <tr><td class="lbl">Force coeff (Fig 29.3-1)</td><td class="sym">C<sub>f</sub></td><td class="eq">=</td><td class="val">${num(d.Cf,2)}</td><td></td></tr>
     </table>
     <p style="font-family:var(--font-mono);font-size:9.5pt;">q<sub>h</sub> = 0.00256·K<sub>z</sub>·K<sub>zt</sub>·K<sub>d</sub>·V² = <strong>${num(w.qh,1)} psf</strong><br>
@@ -841,11 +970,12 @@ function render(){
   // member block helper
   function railRows(){
     let r=`<tr><td class="l">Span L</td><td class="v">${num(d.L,0)}</td><td class="u">in</td></tr>
+      <tr><td class="l">Continuous spans</td><td class="v">${R.rail.nSpans}</td><td class="u"></td></tr>
       <tr><td class="l">Wind trib. height</td><td class="v">${num(d.railTrib,0)}</td><td class="u">in</td></tr>
       <tr><td class="l">q<sub>wind</sub></td><td class="v">${num(w.qwind,1)}</td><td class="u">psf</td></tr>
-      <tr class="hl"><td class="l">M wind</td><td class="v">${num(R.rail.M_wind,0)}</td><td class="u">in-lb</td></tr>`;
+      <tr class="hl"><td class="l">M wind (${num(R.rail.cM,4)}·w·L², all spans loaded)</td><td class="v">${num(R.rail.M_wind,0)}</td><td class="u">in-lb</td></tr>`;
     if(d.useGuard) r+=`<tr class="hl"><td class="l">M 200 lb (PL/4)</td><td class="v">${num(R.rail.M_200,0)}</td><td class="u">in-lb</td></tr>
-      <tr class="hl"><td class="l">M 50 plf</td><td class="v">${num(R.rail.M_50,0)}</td><td class="u">in-lb</td></tr>`;
+      <tr class="hl"><td class="l">M 50 plf (w·L²/8, any loaded-span pattern)</td><td class="v">${num(R.rail.M_50,0)}</td><td class="u">in-lb</td></tr>`;
     r+=`<tr class="hl"><td class="l">M governing (${R.rail.gov})</td><td class="v">${num(R.rail.M,0)}</td><td class="u">in-lb</td></tr>
       <tr class="hl"><td class="l">V governing</td><td class="v">${num(R.rail.V,0)}</td><td class="u">lb</td></tr>`;
     return r;
@@ -863,6 +993,7 @@ function render(){
   const railSec=R.rail.sec, postSec=R.post.sec;
   const p5=`<div class="report-page">
     <h3 style="margin-top:0;">2. Result of Analysis</h3>
+    ${flagPointer}
     <div class="member-block">
       <h4>2.1 — Top Rail / Handrail</h4>
       <table class="ld-table" style="width:100%;font-family:var(--font-mono);font-size:9pt;">${railRows()}</table>
@@ -880,7 +1011,7 @@ function render(){
       ${checkLine('Deflection δ', R.post.defl, (2*d.H)/d.defl, num(R.post.defl,3)+' in', '2H/'+num(d.defl,0)+' = '+num((2*d.H)/d.defl,3)+' in (cantilever, FBC Table 1604.3)')}
       <div class="note">Bending allowable = ${num(allowFb/Math.max(d.fty,1),2)}·F<sub>cy</sub>; section assumed compact — ADM Ch. F local buckling (b/t) not explicitly checked. ${R.post.eff.comp?'Composite uses ΣI (Path A, two-beam, S=ΣI/c) — valid only if the snap legs develop the longitudinal shear flow q=VQ/I; otherwise turn composite OFF.':''}</div>
     </div>
-    <p class="note">Post wind moment uses ${Math.round(d.windk)===2?'a uniform pressure distribution (M = q·L·H²/2, conservative)':'a triangular pressure resultant at H/3 (M = q·L·H²/3, per safety boundary layer profile).'}</p>
+    <p class="note">Post wind moment uses ${Math.round(d.windk)===2?'a uniform pressure distribution (M = q·L·H²/2)':'the full wind force applied at H/3 (M = q·L·H²/3). That is the resultant of a pressure decreasing with height, not of a uniform pressure; this reduction is flagged for PE justification.'}</p>
     ${footer(d,'4')}
   </div>`;
 
@@ -898,8 +1029,22 @@ function render(){
     ${checkLine('Bolt shear / 1 bolt', f.Vdem, f.Vallow, num(f.Vdem,1)+' lb', num(f.Vallow,0)+' lb (R<sub>n</sub>/Ω)')}
     ${checkLine('Aluminum bearing / bolt (ADM J.5)', f.Vdem, f.Rbear, num(f.Vdem,1)+' lb', num(f.Rbear,0)+' lb (2·d·t·F<sub>u</sub>/Ω, t='+num(f.tw,3)+'")')}`;
   }
+  // REVIEW 12: anchors are compared with [T], [V] only when a capacity source has been entered.
+  const srcTxt=String(d.anchorSource||'').trim();
+  const anchorChecks=a.hasCap
+    ? checkLine('Tension / anchor', a.T, d.a_T, num(a.T,0)+' lb', '[T] = '+num(d.a_T,0)+' lb')+
+      checkLine('Shear / anchor', a.Va, d.a_V, num(a.Va,0)+' lb', '[V] = '+num(d.a_V,0)+' lb')+
+      checkLine('Interaction (T/[T])²+(V/[V])²', a.inter, 1.0, num(a.inter,2), '1.0')
+    : '<p class="cap-missing">ANCHOR CAPACITY NOT VERIFIED BY THIS CALCULATION.</p>'+
+      demandLine('Tension / anchor demand', num(a.T,0)+' lb', 'compare by a separate anchor design / evaluation report')+
+      demandLine('Shear / anchor demand', num(a.Va,0)+' lb', 'enter a capacity source to compare');
+  const anchorNote=(a.hasCap
+      ? 'Anchor allowables [T], [V] are user-entered values attributed to: <strong>'+esc(srcTxt)+'</strong>. They are used exactly as entered; no safety factor is applied by this tool.'
+      : 'No anchor capacity source was entered, so the [T], [V] fields are not used.')+
+    ' Substrate entry: '+esc(d.substrate)+', embedment '+num(d.a_L,1)+' in, diameter '+num(d.a_d,3)+' in — descriptive only, not used in any calculation. Edge distance, minimum anchor spacing, member thickness, substrate strength and the interaction rule of the anchor\'s evaluation report are not evaluated here.';
   const p6=`<div class="report-page">
     <h3 style="margin-top:0;">3. Connection Design</h3>
+    ${flagPointer}
     <h4>3.1 — Base Anchorage (${Math.round(d.a_n)} × ${num(d.a_d,3)}" embed ${num(d.a_L,1)}")</h4>
     <table class="data-grid">
       <tr><td class="lbl">Base moment</td><td class="sym">M</td><td class="eq">=</td><td class="val">${num(a.Mbase,0)}</td><td class="unit">in-lb</td></tr>
@@ -909,12 +1054,15 @@ function render(){
       <tr><td class="lbl">Tension / anchor</td><td class="sym">T=M/(n<sub>t</sub>·a)−P<sub>z</sub>/n</td><td class="eq">=</td><td class="val">${num(a.T,0)}</td><td class="unit">lb</td></tr>
       <tr><td class="lbl">Shear / anchor</td><td class="sym">V/n</td><td class="eq">=</td><td class="val">${num(a.Va,0)}</td><td class="unit">lb</td></tr>
     </table>
-    ${checkLine('Tension / anchor', a.T, d.a_T, num(a.T,0)+' lb', '[T] = '+num(d.a_T,0)+' lb')}
-    ${checkLine('Shear / anchor', a.Va, d.a_V, num(a.Va,0)+' lb', '[V] = '+num(d.a_V,0)+' lb')}
-    ${checkLine('Interaction (T/[T])²+(V/[V])²', a.inter, 1.0, num(a.inter,2), '1.0')}
+    ${anchorChecks}
+    <p class="note">${anchorNote}</p>
     <h4>Base Plate</h4>
-    ${checkLine('Required thickness t<sub>p</sub>', a.bp_treq, d.bp_t, num(a.bp_treq,3)+' in', 'design '+num(d.bp_t,2)+' in')}
-    <p class="note">Anchor allowables [T], [V] are per the manufacturer ESR for the substrate &amp; embedment selected — editable in the form. Embedment shown: ${num(d.a_L,1)} in into ${esc(d.substrate)}.</p>
+    <table class="data-grid">
+      <tr><td class="lbl">Tension row force</td><td class="sym">n<sub>t</sub>·T</td><td class="eq">=</td><td class="val">${num(a.rowT,0)}</td><td class="unit">lb</td></tr>
+      <tr><td class="lbl">Anchor line to post face</td><td class="sym">arm</td><td class="eq">=</td><td class="val">${num(a.armBP,2)}</td><td class="unit">in</td></tr>
+      <tr><td class="lbl">Plate width resisting</td><td class="sym">B<sub>p</sub></td><td class="eq">=</td><td class="val">${num(a.Bp,2)}</td><td class="unit">in</td></tr>
+    </table>
+    ${checkLine('Required thickness t<sub>p</sub> = √(6·n<sub>t</sub>·T·arm / (F<sub>b</sub>·B<sub>p</sub>))', a.bp_treq, d.bp_t, num(a.bp_treq,3)+' in', 'design '+num(d.bp_t,2)+' in')}
     ${fastBlock}
     ${footer(d,'5')}
   </div>`;
