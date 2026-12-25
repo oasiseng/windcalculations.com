@@ -220,6 +220,29 @@ test("R14-2 guard (also passes at 2d74e97): 0 lb tension is reported when there 
   assert.match(page.text("per-anchor-value"), /\b0 lb$/);
 });
 
+test("R14-2: tension does not drop to zero when the unit weight crosses the base-edge stability limit", () => {
+  // default unit, anchor rows 3 ft apart on a 6 ft base: 7460 lb and 7461 lb sit on either side of M_net = 0
+  const at = (w) => { const page = calc({ weight: w, anchorSpacing: 3 }); return { r: results(page), page }; };
+  const below = at(7460), above = at(7461);
+  assert.ok(below.r.mNetOverturn > 0 && above.r.mNetOverturn === 0, "the two weights must straddle M_net = 0");
+  close(above.r.anchorTension, expected({ weight: 7461 }).tension(3), 1e-12, "tension just above the limit (lb)");
+  assert.ok(above.r.anchorTension > 600 && below.r.anchorTension - above.r.anchorTension < 1, "tension must be continuous");
+  assert.match(above.page.text("per-anchor-value"), /\/ 66\d lb$/);
+  // far heavier: no tension by either pivot
+  assert.equal(at(30000).r.anchorTension, 0);
+  // the decision log does not call a resolved tension unresolved
+  assert.doesNotMatch(calc({ anchorSpacing: 6 }).text("decision-log"), /must be resolved by the engineer of record/);
+  assert.match(calc({}).text("decision-log"), /must be resolved by the engineer of record/);
+});
+
+test("R14-4: the minimum GCr quoted in the error is never at or below the rejected entry", () => {
+  const page = calc({ areaLateral: 164, buildingB: 10, buildingL: 12, h: 30, gcrLateral: 1.45 });
+  assert.equal(resultShown(page), false);
+  const m = /Lateral GCr ([\d.]+) is below the Sec\. 29\.4\.1 minimum of ([\d.]+)/.exec(page.text("err-gcr-lateral"));
+  assert.ok(m, page.text("err-gcr-lateral"));
+  assert.ok(Number(m[2]) > Number(m[1]), m[0]);
+});
+
 test("R14-2: the export labels the per-anchor value for what it is and carries the overturning to anchors", () => {
   const summary = exportedSummary(calc({}));
   assert.doesNotMatch(summary, /Tension per anchor \(overturning screening\)\s+\d+ \/ \d+ lb/,

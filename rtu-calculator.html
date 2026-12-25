@@ -807,8 +807,8 @@
         } else if (isFinite(inputs.areaLateral) && inputs.areaLateral > 0 && isFinite(inputs.h) && inputs.h > 0) {
           var minLat = permittedGcr(GCR_CAP.lateral, inputs.areaLateral, inputs.buildingB * inputs.h);
           if (inputs.gcrLateral < minLat - 1e-9) {
-            pushError(errors, "gcrLateral", "Lateral GCr " + formatNumber(inputs.gcrLateral, 2) + " is below the Sec. 29.4.1 minimum of " +
-              formatNumber(minLat, 2) + " for Af / (B h) = " + formatNumber(inputs.areaLateral / (inputs.buildingB * inputs.h), 3) + ".");
+            pushError(errors, "gcrLateral", "Lateral GCr " + formatNumber(inputs.gcrLateral, 3) + " is below the Sec. 29.4.1 minimum of " +
+              formatNumber(Math.ceil(minLat * 1000 - 1e-6) / 1000, 3) + " for Af / (B h) = " + formatNumber(inputs.areaLateral / (inputs.buildingB * inputs.h), 3) + ".");
           }
         }
       }
@@ -818,8 +818,8 @@
         } else if (isFinite(inputs.areaPlan) && inputs.areaPlan > 0) {
           var minUp = permittedGcr(GCR_CAP.uplift, inputs.areaPlan, inputs.buildingB * inputs.buildingL);
           if (inputs.gcrUplift < minUp - 1e-9) {
-            pushError(errors, "gcrUplift", "Uplift GCr " + formatNumber(inputs.gcrUplift, 2) + " is below the Sec. 29.4.1 minimum of " +
-              formatNumber(minUp, 2) + " for Ar / (B L) = " + formatNumber(inputs.areaPlan / (inputs.buildingB * inputs.buildingL), 3) + ".");
+            pushError(errors, "gcrUplift", "Uplift GCr " + formatNumber(inputs.gcrUplift, 3) + " is below the Sec. 29.4.1 minimum of " +
+              formatNumber(Math.ceil(minUp * 1000 - 1e-6) / 1000, 3) + " for Ar / (B L) = " + formatNumber(inputs.areaPlan / (inputs.buildingB * inputs.buildingL), 3) + ".");
           }
         }
       }
@@ -948,17 +948,22 @@
       // Anchor tension including overturning is resolved only for a stated layout: two anchor rows
       // a distance s apart (parallel to wind), n/2 anchors per row, rigid base pivoting on the
       // leeward row:  T = (M_ot / s - (fD W - fW Fv) / 2) / (n/2), not less than 0.
-      // Without s it is reported as unresolved - never as zero.
+      // Without s it is reported as unresolved - never as zero. When a layout is stated the same
+      // expression is used on both sides of M_net = 0, so the tension does not drop to zero while
+      // the leeward anchor row (s/2 < b/2) is still the pivot. This is on the safe side of a pivot
+      // about the base edge.
       var anchorCount = inputs.anchorCount;
       var anchorSpacing = (inputs.anchorSpacing === undefined) ? null : inputs.anchorSpacing;
       var anchorTension = null;
       var anchorTensionStatus;
-      if (mNetOverturn === 0) {
+      var layoutTension = (anchorCount >= 2 && anchorCount % 2 === 0 && anchorSpacing !== null && isFinite(anchorSpacing) && anchorSpacing > 0)
+        ? Math.max(mOverturn / anchorSpacing - netVertical / 2, 0) / (anchorCount / 2) : null;
+      if (layoutTension !== null && (mNetOverturn > 0 || layoutTension > 0)) {
+        anchorTensionStatus = "resolved";
+        anchorTension = layoutTension;
+      } else if (mNetOverturn === 0) {
         anchorTensionStatus = "not-required";
         anchorTension = anchorCount > 0 ? 0 : null;
-      } else if (anchorCount >= 2 && anchorCount % 2 === 0 && anchorSpacing !== null && isFinite(anchorSpacing) && anchorSpacing > 0) {
-        anchorTensionStatus = "resolved";
-        anchorTension = Math.max(mOverturn / anchorSpacing - netVertical / 2, 0) / (anchorCount / 2);
       } else {
         anchorTensionStatus = "unresolved";
       }
@@ -1090,7 +1095,8 @@
           "), the minimum-dead-load combination; the selected combination is reported for download only.");
       }
       if (!results.overturnOk || !results.slideOk) {
-        log.push("Rigid-body stability is NOT satisfied by gravity/friction alone \u2014 positive anchorage must resist the tabulated demands. Anchor tension from overturning depends on the anchor layout and must be resolved by the engineer of record.");
+        log.push("Rigid-body stability is NOT satisfied by gravity/friction alone \u2014 positive anchorage must resist the tabulated demands." +
+          (results.anchorTensionStatus === "unresolved" ? " Anchor tension from overturning depends on the anchor layout and must be resolved by the engineer of record." : ""));
       } else {
         log.push("Rigid-body stability satisfied without anchorage for this combination; verify all combinations and local attachment requirements.");
       }
@@ -1139,7 +1145,8 @@
       }
       if (results.anchorTensionStatus === "resolved") {
         return formatNumber(results.anchorTension, 0) + " lb (two rows s = " + formatNumber(results.anchorSpacing, 2) +
-          " ft apart, n/2 = " + (inputs.anchorCount / 2) + " per row)";
+          " ft apart, n/2 = " + (inputs.anchorCount / 2) + " per row)" +
+          (results.mNetOverturn === 0 ? "; gravity alone holds the unit about the base edge, this value pivots on the anchor row" : "");
       }
       return "<strong>Not resolved</strong> \u2014 enter anchor row spacing s (even anchor count of 2 or more), or resolve from the anchor layout";
     }
