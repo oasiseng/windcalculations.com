@@ -265,8 +265,21 @@
               <div class="field">
                 <label for="kd">Directionality Factor K<sub>d</sub></label>
                 <input id="kd" name="kd" type="number" inputmode="decimal" step="0.01" value="0.85" aria-describedby="err-kd">
-                <p class="hint">0.85 for rooftop equipment per Table 26.6-1.</p>
+                <p class="hint">0.85 for rooftop equipment per Table 26.6-1. Values below 0.85 are not accepted.</p>
                 <p class="field-error" id="err-kd"></p>
+              </div>
+              <!-- R14-4: building dimensions are needed only to justify a GCr below the Sec. 29.4.1 value -->
+              <div class="field">
+                <label for="building-b">Building Width Normal to Wind B (ft) <span class="hint">optional</span></label>
+                <input id="building-b" name="building-b" type="number" inputmode="decimal" step="0.1" min="0.1" placeholder="for a reduced GCr" aria-describedby="err-building-b">
+                <p class="hint">Needed only when a GC<sub>r</sub> below 1.9 or 1.5 is entered.</p>
+                <p class="field-error" id="err-building-b"></p>
+              </div>
+              <div class="field">
+                <label for="building-l">Building Length Parallel to Wind L (ft) <span class="hint">optional</span></label>
+                <input id="building-l" name="building-l" type="number" inputmode="decimal" step="0.1" min="0.1" placeholder="for a reduced GCr" aria-describedby="err-building-l">
+                <p class="hint">Needed only when an uplift GC<sub>r</sub> below 1.5 is entered.</p>
+                <p class="field-error" id="err-building-l"></p>
               </div>
             </div>
           </fieldset>
@@ -276,13 +289,13 @@
               <div class="field">
                 <label for="gcr-lateral">Lateral Force Coefficient GC<sub>r</sub> (horizontal)</label>
                 <input id="gcr-lateral" name="gcr-lateral" type="number" inputmode="decimal" step="0.01" value="1.90" aria-describedby="err-gcr-lateral">
-                <p class="hint">Sec. 29.4.1 cap: 1.9 (lateral). May be reduced toward 1.0 as A<sub>f</sub> approaches 0.1 B h.</p>
+                <p class="hint">Sec. 29.4.1: 1.9 where A<sub>f</sub> is less than 0.1 B h. A lower value is allowed only by linear reduction from 1.9 to 1.0 as A<sub>f</sub> increases from 0.1 B h to B h; enter B to use one.</p>
                 <p class="field-error" id="err-gcr-lateral"></p>
               </div>
               <div class="field">
                 <label for="gcr-uplift">Uplift Force Coefficient GC<sub>r</sub> (vertical)</label>
                 <input id="gcr-uplift" name="gcr-uplift" type="number" inputmode="decimal" step="0.01" value="1.50" aria-describedby="err-gcr-uplift">
-                <p class="hint">Sec. 29.4.1 cap: 1.5 (uplift). May be reduced toward 1.0 as A<sub>r</sub> approaches 0.1 B L.</p>
+                <p class="hint">Sec. 29.4.1: 1.5 where A<sub>r</sub> is less than 0.1 B L. A lower value is allowed only by linear reduction from 1.5 to 1.0 as A<sub>r</sub> increases from 0.1 B L to B L; enter B and L to use one.</p>
                 <p class="field-error" id="err-gcr-uplift"></p>
               </div>
               <div class="field">
@@ -324,6 +337,13 @@
                 <input id="anchor-count" name="anchor-count" type="number" inputmode="numeric" step="1" min="0" value="4" aria-describedby="err-anchor-count">
                 <p class="field-error" id="err-anchor-count"></p>
               </div>
+              <!-- R14-2: anchor tension from overturning is resolved only for a stated layout -->
+              <div class="field">
+                <label for="anchor-spacing">Anchor Row Spacing Parallel to Wind s (ft) <span class="hint">optional</span></label>
+                <input id="anchor-spacing" name="anchor-spacing" type="number" inputmode="decimal" step="0.1" min="0.1" placeholder="blank = not resolved" aria-describedby="err-anchor-spacing">
+                <p class="hint">Assumes two anchor rows s apart with n/2 anchors in each. Leave blank to report the net overturning moment only.</p>
+                <p class="field-error" id="err-anchor-spacing"></p>
+              </div>
               <div class="field">
                 <label for="friction">Friction Coefficient &mu; (unanchored check)</label>
                 <input id="friction" name="friction" type="number" inputmode="decimal" step="0.01" min="0" max="1" value="0.30" aria-describedby="err-friction">
@@ -337,7 +357,7 @@
                   <option value="asd_10">D + 0.6W (ASD, max download)</option>
                   <option value="str_09">0.9D + 1.0W (Strength)</option>
                 </select>
-                <p class="hint">0.6D + 0.6W governs uplift/overturning resistance under ASD.</p>
+                <p class="hint">0.6D + 0.6W governs uplift/overturning resistance under ASD. Uplift, stability and anchor demands are always screened with the minimum-dead-load combination; D + 0.6W adds a download value only.</p>
                 <p class="field-error" id="err-combo"></p>
               </div>
             </div>
@@ -388,7 +408,7 @@
               <div class="value" id="net-uplift-value">-</div>
             </div>
             <div class="item">
-              <div class="label">Per-Anchor Shear / Tension</div>
+              <div class="label">Per-Anchor Shear / Tension (incl. overturning)</div>
               <div class="value" id="per-anchor-value">-</div>
             </div>
           </div>
@@ -475,6 +495,29 @@
     //     - Warning added when h > 60 ft (Sec. 29.4.1 GCr form limit).
     //     - Calculation record now states the code basis explicitly.
     // =====================================================================
+    //
+    // REVIEW 14 CORRECTIONS (rev 2026-12-18, against 2d74e97)
+    //   R14-2  Anchor tension. The per-anchor tension shown was net uplift / n only, so it
+    //          read 0 lb in the reference case above while the overturning check required
+    //          anchorage, and the export labelled that value "overturning screening".
+    //          Now: the net overturning moment to anchorage is always reported
+    //          (reference case 8008.9 - 880.5 = 7128.4 lb-ft), and anchor tension including
+    //          overturning is computed only when the anchor row spacing s is entered
+    //          (two rows s apart, n/2 per row; reference case with s = 6 ft: 594.0 lb).
+    //          Otherwise the tension is reported as not resolved, never as 0.
+    //   R14-4  GCr. The field hints described the Sec. 29.4.1 reduction backwards. A GCr
+    //          below 1.9 / 1.5 is now accepted only when B (and L) are entered and the value
+    //          is not below the linear reduction for Af/(Bh) or Ar/(BL). Kd below 0.85 is
+    //          rejected.
+    //   R14-m2 D + 0.6W can no longer produce an "OK without anchorage" verdict: uplift,
+    //          overturning, sliding and anchor demands always use the minimum-dead-load
+    //          combination of the selected design level.
+    //   R14-m3 Note added when Af is smaller than the face implied by Ar, b and unit height.
+    //   Full-precision reference values (the rounded ones above came from qh = 49.20):
+    //     qh = 49.1970 psf, Fh = 3813.75 lb, Fv = 3010.86 lb, net download = 293.49 lb,
+    //     M_ot = 8008.88 lb-ft, M_res = 880.46 lb-ft, sliding resistance = 88.05 lb.
+    //   Not changed, PE REVIEW: the "buildings h <= 60 ft" scope wording and warning.
+    // =====================================================================
 
     var EXPOSURE_CONSTANTS = {
       "7-16": {
@@ -497,6 +540,16 @@
       str_09: { fD: 0.9, fW: 1.0, label: "0.9D + 1.0W (Strength)" }
     };
 
+    // R14-m2: uplift, overturning, sliding and anchor demands are always screened with the
+    // minimum-dead-load combination of the selected design level. A larger dead-load factor can
+    // only reduce those demands, so it must not be able to produce an "OK without anchorage".
+    var STABILITY_COMBO = { asd_06: "asd_06", asd_10: "asd_06", str_09: "str_09" };
+
+    // R14-4: Sec. 29.4.1 values for equipment small relative to the building, and the lowest Kd
+    // this tool accepts for rooftop equipment (the value its own hint cites from Table 26.6-1).
+    var GCR_CAP = { lateral: 1.9, uplift: 1.5 };
+    var KD_MIN = 0.85;
+
     var DEFAULTS = {
       edition: "7-22",
       riskCategory: "II",
@@ -506,6 +559,8 @@
       elevation: 0,
       kzt: 1.0,
       kd: 0.85,
+      buildingB: "",
+      buildingL: "",
       gcrLateral: 1.9,
       gcrUplift: 1.5,
       areaLateral: 48,
@@ -515,6 +570,7 @@
       curbHeight: 0.5,
       baseDim: 6,
       anchorCount: 4,
+      anchorSpacing: "",
       friction: 0.30,
       combo: "asd_06"
     };
@@ -528,6 +584,9 @@
       elevation: "err-elevation",
       kzt: "err-kzt",
       kd: "err-kd",
+      buildingB: "err-building-b",
+      buildingL: "err-building-l",
+      anchorSpacing: "err-anchor-spacing",
       gcrLateral: "err-gcr-lateral",
       gcrUplift: "err-gcr-uplift",
       areaLateral: "err-area-lateral",
@@ -550,6 +609,9 @@
       elevation: "elevation",
       kzt: "kzt",
       kd: "kd",
+      buildingB: "building-b",
+      buildingL: "building-l",
+      anchorSpacing: "anchor-spacing",
       gcrLateral: "gcr-lateral",
       gcrUplift: "gcr-uplift",
       areaLateral: "area-lateral",
@@ -572,6 +634,9 @@
     var elevationEl = document.getElementById("elevation");
     var kztEl = document.getElementById("kzt");
     var kdEl = document.getElementById("kd");
+    var buildingBEl = document.getElementById("building-b");
+    var buildingLEl = document.getElementById("building-l");
+    var anchorSpacingEl = document.getElementById("anchor-spacing");
     var gcrLateralEl = document.getElementById("gcr-lateral");
     var gcrUpliftEl = document.getElementById("gcr-uplift");
     var areaLateralEl = document.getElementById("area-lateral");
@@ -632,6 +697,9 @@
       elevationEl.value = String(DEFAULTS.elevation);
       kztEl.value = toFixedString(DEFAULTS.kzt, 2);
       kdEl.value = toFixedString(DEFAULTS.kd, 2);
+      buildingBEl.value = DEFAULTS.buildingB;
+      buildingLEl.value = DEFAULTS.buildingL;
+      anchorSpacingEl.value = DEFAULTS.anchorSpacing;
       gcrLateralEl.value = toFixedString(DEFAULTS.gcrLateral, 2);
       gcrUpliftEl.value = toFixedString(DEFAULTS.gcrUplift, 2);
       areaLateralEl.value = String(DEFAULTS.areaLateral);
@@ -663,6 +731,11 @@
       lastCalculation = { inputs: inputs, results: results, warnings: warnings, timestamp: new Date() };
     }
 
+    // Optional numeric field: null when left blank, NaN when not a number.
+    function parseOptional(text) {
+      return String(text).trim() === "" ? null : parseFloat(text);
+    }
+
     function collectInputs() {
       return {
         edition: editionEl.value,
@@ -673,6 +746,9 @@
         elevation: parseFloat(elevationEl.value),
         kzt: parseFloat(kztEl.value),
         kd: parseFloat(kdEl.value),
+        buildingB: parseOptional(buildingBEl.value),
+        buildingL: parseOptional(buildingLEl.value),
+        anchorSpacing: parseOptional(anchorSpacingEl.value),
         gcrLateral: parseFloat(gcrLateralEl.value),
         gcrUplift: parseFloat(gcrUpliftEl.value),
         areaLateral: parseFloat(areaLateralEl.value),
@@ -696,7 +772,8 @@
       if (!isFinite(inputs.h) || inputs.h <= 0 || inputs.h > 2000) { pushError(errors, "h", "Enter a mean roof height between 1 and 2000 ft."); }
       if (!isFinite(inputs.elevation) || inputs.elevation < -1000 || inputs.elevation > 15000) { pushError(errors, "elevation", "Enter a ground elevation between -1000 and 15000 ft."); }
       if (!isFinite(inputs.kzt) || inputs.kzt < 1.0 || inputs.kzt > 3.0) { pushError(errors, "kzt", "Kzt must be between 1.00 and 3.00."); }
-      if (!isFinite(inputs.kd) || inputs.kd <= 0 || inputs.kd > 1.0) { pushError(errors, "kd", "Kd must be between 0 and 1.00."); }
+      // R14-4: a Kd below the value this tool cites for rooftop equipment silently scaled every force.
+      if (!isFinite(inputs.kd) || inputs.kd < KD_MIN || inputs.kd > 1.0) { pushError(errors, "kd", "Kd must be between 0.85 and 1.00 (0.85 for rooftop equipment per Table 26.6-1)."); }
       if (!isFinite(inputs.gcrLateral) || inputs.gcrLateral <= 0 || inputs.gcrLateral > 5) { pushError(errors, "gcrLateral", "Lateral GCr must be between 0 and 5."); }
       if (!isFinite(inputs.gcrUplift) || inputs.gcrUplift <= 0 || inputs.gcrUplift > 5) { pushError(errors, "gcrUplift", "Uplift GCr must be between 0 and 5."); }
       if (!isFinite(inputs.areaLateral) || inputs.areaLateral <= 0) { pushError(errors, "areaLateral", "Projected face area must be greater than 0."); }
@@ -708,7 +785,55 @@
       if (!isFinite(inputs.anchorCount) || inputs.anchorCount < 0) { pushError(errors, "anchorCount", "Anchor count must be 0 or greater."); }
       if (!isFinite(inputs.friction) || inputs.friction < 0 || inputs.friction > 1) { pushError(errors, "friction", "Friction coefficient must be between 0 and 1."); }
       if (!COMBOS[inputs.combo]) { pushError(errors, "combo", "Select a load combination."); }
+
+      // Optional fields (blank = null).
+      var bOk = inputs.buildingB !== null && isFinite(inputs.buildingB) && inputs.buildingB > 0;
+      var lOk = inputs.buildingL !== null && isFinite(inputs.buildingL) && inputs.buildingL > 0;
+      if (inputs.buildingB !== null && !bOk) { pushError(errors, "buildingB", "Building width B must be greater than 0, or left blank."); }
+      if (inputs.buildingL !== null && !lOk) { pushError(errors, "buildingL", "Building length L must be greater than 0, or left blank."); }
+      if (inputs.anchorSpacing !== null) {
+        if (!isFinite(inputs.anchorSpacing) || inputs.anchorSpacing <= 0) {
+          pushError(errors, "anchorSpacing", "Anchor row spacing s must be greater than 0, or left blank.");
+        } else if (isFinite(inputs.baseDim) && inputs.anchorSpacing > inputs.baseDim) {
+          pushError(errors, "anchorSpacing", "Anchor row spacing s cannot exceed the base dimension b for this screening.");
+        }
+      }
+
+      // R14-4: a GCr below the Sec. 29.4.1 value must be justified by the building dimensions.
+      // It is rejected when the dimensions are missing or when it is below the linear reduction.
+      if (isFinite(inputs.gcrLateral) && inputs.gcrLateral > 0 && inputs.gcrLateral < GCR_CAP.lateral) {
+        if (!bOk) {
+          if (inputs.buildingB === null) { pushError(errors, "gcrLateral", "Lateral GCr below 1.9 needs the building width B: Sec. 29.4.1 allows a reduction only as Af increases from 0.1 B h to B h."); }
+        } else if (isFinite(inputs.areaLateral) && inputs.areaLateral > 0 && isFinite(inputs.h) && inputs.h > 0) {
+          var minLat = permittedGcr(GCR_CAP.lateral, inputs.areaLateral, inputs.buildingB * inputs.h);
+          if (inputs.gcrLateral < minLat - 1e-9) {
+            pushError(errors, "gcrLateral", "Lateral GCr " + formatNumber(inputs.gcrLateral, 2) + " is below the Sec. 29.4.1 minimum of " +
+              formatNumber(minLat, 2) + " for Af / (B h) = " + formatNumber(inputs.areaLateral / (inputs.buildingB * inputs.h), 3) + ".");
+          }
+        }
+      }
+      if (isFinite(inputs.gcrUplift) && inputs.gcrUplift > 0 && inputs.gcrUplift < GCR_CAP.uplift) {
+        if (!bOk || !lOk) {
+          if (inputs.buildingB === null || inputs.buildingL === null) { pushError(errors, "gcrUplift", "Uplift GCr below 1.5 needs the building dimensions B and L: Sec. 29.4.1 allows a reduction only as Ar increases from 0.1 B L to B L."); }
+        } else if (isFinite(inputs.areaPlan) && inputs.areaPlan > 0) {
+          var minUp = permittedGcr(GCR_CAP.uplift, inputs.areaPlan, inputs.buildingB * inputs.buildingL);
+          if (inputs.gcrUplift < minUp - 1e-9) {
+            pushError(errors, "gcrUplift", "Uplift GCr " + formatNumber(inputs.gcrUplift, 2) + " is below the Sec. 29.4.1 minimum of " +
+              formatNumber(minUp, 2) + " for Ar / (B L) = " + formatNumber(inputs.areaPlan / (inputs.buildingB * inputs.buildingL), 3) + ".");
+          }
+        }
+      }
       return errors;
+    }
+
+    // R14-4: lowest GCr Sec. 29.4.1 permits. `cap` (1.9 lateral, 1.5 uplift) applies where the
+    // equipment area is less than 0.1 x the reference building area (B h or B L); from there it
+    // may be reduced linearly to 1.0 as the equipment area increases to the full reference area.
+    function permittedGcr(cap, equipmentArea, referenceArea) {
+      var ratio = equipmentArea / referenceArea;
+      if (!(ratio > 0.1)) { return cap; }
+      if (ratio >= 1.0) { return 1.0; }
+      return cap - (cap - 1.0) * (ratio - 0.1) / 0.9;
     }
 
     function generateWarnings(inputs) {
@@ -724,10 +849,22 @@
       if (inputs.V > 200) {
         warnings.push("Basic wind speed V = " + formatNumber(inputs.V, 0) + " mph exceeds 200 mph. Verify the mapped value.");
       }
-      if (inputs.gcrLateral < 1.9 || inputs.gcrUplift < 1.5) {
+      if (inputs.gcrLateral < GCR_CAP.lateral || inputs.gcrUplift < GCR_CAP.uplift) {
+        // R14-4: reached only after validateInputs accepted the reduction against B, L and h.
         warnings.push(
-          "GCr below the Sec. 29.4.1 caps entered. Reduced values are permitted only as a function " +
-          "of Af/(0.1 B h) or Ar/(0.1 B L) per the provision \u2014 document the reduction basis."
+          "Reduced GCr entered. Sec. 29.4.1 allows 1.9 (lateral) and 1.5 (uplift) to be reduced linearly " +
+          "to 1.0 only as Af increases from 0.1 B h to B h and Ar from 0.1 B L to B L. The values were " +
+          "checked against the B, L and h entered \u2014 document those building dimensions."
+        );
+      }
+      // R14-m3: Af, Ar, b and the unit height are independent inputs; flag a face area that is
+      // small for the box they describe (for example the height was changed but Af was not).
+      var impliedFace = (inputs.areaPlan / inputs.baseDim) * inputs.unitHeight;
+      if (inputs.areaLateral < 0.9 * impliedFace) {
+        warnings.push(
+          "Projected face area Af = " + formatNumber(inputs.areaLateral, 1) + " sf is less than 90% of the face implied by " +
+          "the plan area, base dimension and unit height, (Ar / b) \u00d7 hu = " + formatNumber(impliedFace, 1) +
+          " sf. Confirm Af matches this unit's height and includes the curb face exposed to wind."
         );
       }
       return warnings;
@@ -762,6 +899,9 @@
       var khInfo = calculateKz(inputs.h, inputs.exposure, inputs.edition);
       var Ke = calculateKe(inputs.elevation);
       var combo = COMBOS[inputs.combo];
+      // R14-m2: dead load for uplift / stability / anchorage comes from the minimum-dead-load
+      // combination of the selected design level (same wind factor as the selected combination).
+      var stabilityCombo = COMBOS[STABILITY_COMBO[inputs.combo]];
 
       // ASCE 7-16 Eq. 26.10-1 includes Kd in qh; ASCE 7-22 Eq. 26.10-1
       // excludes Kd from qh and applies it in the force equation. Net
@@ -779,12 +919,16 @@
 
       var designLateral = combo.fW * Fh;
       var designUplift = combo.fW * Fv;
-      var deadResist = combo.fD * inputs.weight;
+      var deadResist = stabilityCombo.fD * inputs.weight;
+      // Download under the selected combination, reported for information when it differs.
+      var selectedDownload = (combo !== stabilityCombo)
+        ? Math.max(combo.fD * inputs.weight - designUplift, 0) : null;
 
       var netUplift = Math.max(designUplift - deadResist, 0);
       var netDownload = Math.max(deadResist - designUplift, 0);
 
       var perAnchorShear = inputs.anchorCount > 0 ? designLateral / inputs.anchorCount : null;
+      // Direct tension only: net uplift shared equally. It does NOT include overturning (see R14-2 below).
       var perAnchorTension = inputs.anchorCount > 0 ? netUplift / inputs.anchorCount : null;
 
       // Rigid-body stability screening about the leeward base edge.
@@ -796,11 +940,40 @@
       var slideResist = inputs.friction * netDownload;
       var slideUtil = slideResist > 0 ? designLateral / slideResist : Infinity;
 
+      // R14-2: overturning that gravity cannot resist has to go into the anchors as tension.
+      // Net overturning moment about the leeward base edge (layout-independent):
+      //   M_net = M_ot - (fD W - fW Fv) b/2, not less than 0.
+      var netVertical = deadResist - designUplift;            // + download, - uplift
+      var mNetOverturn = Math.max(mOverturn - netVertical * (inputs.baseDim / 2), 0);
+      // Anchor tension including overturning is resolved only for a stated layout: two anchor rows
+      // a distance s apart (parallel to wind), n/2 anchors per row, rigid base pivoting on the
+      // leeward row:  T = (M_ot / s - (fD W - fW Fv) / 2) / (n/2), not less than 0.
+      // Without s it is reported as unresolved - never as zero.
+      var anchorCount = inputs.anchorCount;
+      var anchorSpacing = (inputs.anchorSpacing === undefined) ? null : inputs.anchorSpacing;
+      var anchorTension = null;
+      var anchorTensionStatus;
+      if (mNetOverturn === 0) {
+        anchorTensionStatus = "not-required";
+        anchorTension = anchorCount > 0 ? 0 : null;
+      } else if (anchorCount >= 2 && anchorCount % 2 === 0 && anchorSpacing !== null && isFinite(anchorSpacing) && anchorSpacing > 0) {
+        anchorTensionStatus = "resolved";
+        anchorTension = Math.max(mOverturn / anchorSpacing - netVertical / 2, 0) / (anchorCount / 2);
+      } else {
+        anchorTensionStatus = "unresolved";
+      }
+
       return {
         khInfo: khInfo,
         Kh: khInfo.coefficient,
         Ke: Ke,
         combo: combo,
+        stabilityCombo: stabilityCombo,
+        selectedDownload: selectedDownload,
+        mNetOverturn: mNetOverturn,
+        anchorSpacing: anchorSpacing,
+        anchorTension: anchorTension,
+        anchorTensionStatus: anchorTensionStatus,
         qzKdFactor: qzKdFactor,
         forceKdFactor: forceKdFactor,
         qh: qh,
@@ -845,9 +1018,10 @@
       designLateralValueEl.textContent = formatNumber(results.designLateral, 0) + " lb";
       designUpliftValueEl.textContent = formatNumber(results.designUplift, 0) + " lb";
       netUpliftValueEl.textContent = formatNumber(results.netUplift, 0) + " lb";
+      // R14-2: the tension shown here includes overturning, or says that it is not resolved.
       perAnchorValueEl.textContent = results.perAnchorShear === null
         ? "n/a (no anchors)"
-        : formatNumber(results.perAnchorShear, 0) + " / " + formatNumber(results.perAnchorTension, 0) + " lb";
+        : formatNumber(results.perAnchorShear, 0) + " lb / " + anchorTensionText(results);
 
       var factorRows = [
         tableRow("ASCE edition", escapeHtml("ASCE " + inputs.edition)),
@@ -866,9 +1040,10 @@
       factorTableBodyEl.innerHTML = factorRows.join("");
 
       var stabilityRows = [
+        tableRow("Stability combination", escapeHtml(results.stabilityCombo.label)),
         tableRow("Design lateral f<sub>W</sub>F<sub>h</sub>", formatNumber(results.designLateral, 0) + " lb"),
         tableRow("Design uplift f<sub>W</sub>F<sub>v</sub>", formatNumber(results.designUplift, 0) + " lb"),
-        tableRow("Dead resistance f<sub>D</sub>W", formatNumber(results.deadResist, 0) + " lb"),
+        tableRow("Dead resistance f<sub>D</sub>W (f<sub>D</sub> = " + results.stabilityCombo.fD + ")", formatNumber(results.deadResist, 0) + " lb"),
         tableRow("Net uplift", formatNumber(results.netUplift, 0) + " lb"),
         tableRow("Net download", formatNumber(results.netDownload, 0) + " lb"),
         tableRow("Overturning M<sub>ot</sub> (arm " + formatNumber(results.leverArm, 2) + " ft)",
@@ -881,8 +1056,17 @@
         tableRow("Sliding resistance \u03bc \u00d7 net download", formatNumber(results.slideResist, 0) + " lb"),
         tableRow("Sliding check", results.slideOk
           ? "OK without anchorage (util " + formatUtil(results.slideUtil) + ")"
-          : "<strong>Anchorage required</strong> (util " + formatUtil(results.slideUtil) + ")")
+          : "<strong>Anchorage required</strong> (util " + formatUtil(results.slideUtil) + ")"),
+        // R14-2: overturning carried by the anchors, and the tension it causes.
+        tableRow("Net overturning to anchorage M<sub>net</sub> (about leeward edge)", formatNumber(results.mNetOverturn, 0) + " lb-ft"),
+        tableRow("Per-anchor direct tension (net uplift / n)", results.perAnchorTension === null
+          ? "n/a (no anchors)" : formatNumber(results.perAnchorTension, 0) + " lb"),
+        tableRow("Per-anchor tension incl. overturning", anchorTensionDetailHtml(inputs, results))
       ];
+      if (results.selectedDownload !== null) {
+        stabilityRows.push(tableRow("Net download under " + escapeHtml(results.combo.label) + " (information only)",
+          formatNumber(results.selectedDownload, 0) + " lb"));
+      }
       stabilityTableBodyEl.innerHTML = stabilityRows.join("");
 
       var log = [];
@@ -897,11 +1081,26 @@
       if (inputs.gcrLateral >= 1.9 && inputs.gcrUplift >= 1.5) {
         log.push("Conservative Sec. 29.4.1 GCr caps used (1.9 lateral / 1.5 uplift, buildings h \u2264 60 ft).");
       }
-      log.push("Combination " + results.combo.label + " applied: fD = " + results.combo.fD + ", fW = " + results.combo.fW + ".");
+      if (results.combo === results.stabilityCombo) {
+        log.push("Combination " + results.combo.label + " applied: fD = " + results.combo.fD + ", fW = " + results.combo.fW + ".");
+      } else {
+        // R14-m2
+        log.push("Combination " + results.combo.label + " selected. Uplift, overturning, sliding and anchor demands are screened with " +
+          results.stabilityCombo.label + " (fD = " + results.stabilityCombo.fD + ", fW = " + results.stabilityCombo.fW +
+          "), the minimum-dead-load combination; the selected combination is reported for download only.");
+      }
       if (!results.overturnOk || !results.slideOk) {
         log.push("Rigid-body stability is NOT satisfied by gravity/friction alone \u2014 positive anchorage must resist the tabulated demands. Anchor tension from overturning depends on the anchor layout and must be resolved by the engineer of record.");
       } else {
         log.push("Rigid-body stability satisfied without anchorage for this combination; verify all combinations and local attachment requirements.");
+      }
+      // R14-2
+      if (results.anchorTensionStatus === "resolved") {
+        log.push("Anchor tension includes overturning for an assumed layout of two anchor rows " + formatNumber(results.anchorSpacing, 2) +
+          " ft apart with n/2 anchors per row, pivoting on the leeward row. Verify the actual layout, prying and anchor-group effects.");
+      } else if (results.anchorTensionStatus === "unresolved") {
+        log.push("A net overturning moment of " + formatNumber(results.mNetOverturn, 0) + " lb-ft must be resisted by anchor tension. " +
+          "It is NOT included in the direct tension shown. Enter the anchor row spacing (even anchor count of 2 or more) to screen it, or resolve it from the actual anchor layout.");
       }
       var logHtml = "<ul>";
       for (var i = 0; i < log.length; i++) { logHtml += "<li>" + escapeHtml(log[i]) + "</li>"; }
@@ -923,6 +1122,26 @@
         "Calculation complete. Velocity pressure " + formatNumber(results.qh, 2) + " psf. Design lateral " +
         formatNumber(results.designLateral, 0) + " pounds. Design uplift " +
         formatNumber(results.designUplift, 0) + " pounds.";
+    }
+
+    // R14-2: text for the per-anchor tension that includes overturning. It never shows 0 lb while
+    // an overturning moment still has to be carried by the anchors.
+    function anchorTensionText(results) {
+      if (results.anchorTensionStatus === "unresolved") {
+        return "tension not resolved (" + formatNumber(results.mNetOverturn, 0) + " lb-ft to anchors)";
+      }
+      return results.anchorTension === null ? "n/a" : formatNumber(results.anchorTension, 0) + " lb";
+    }
+
+    function anchorTensionDetailHtml(inputs, results) {
+      if (results.anchorTensionStatus === "not-required") {
+        return results.anchorTension === null ? "n/a (no anchors); no net overturning" : "0 lb (no net overturning)";
+      }
+      if (results.anchorTensionStatus === "resolved") {
+        return formatNumber(results.anchorTension, 0) + " lb (two rows s = " + formatNumber(results.anchorSpacing, 2) +
+          " ft apart, n/2 = " + (inputs.anchorCount / 2) + " per row)";
+      }
+      return "<strong>Not resolved</strong> \u2014 enter anchor row spacing s (even anchor count of 2 or more), or resolve from the anchor layout";
     }
 
     function renderFormulaBlocks(inputs, results) {
@@ -1010,6 +1229,24 @@
           formatNumber(results.designLateral, 1) + " lb"
       ));
 
+      // R14-2
+      blocks.push(formulaHtml(
+        "Net overturning to anchorage (about the leeward base edge)",
+        "M_net = max(M_ot \u2212 (fD \u00d7 W \u2212 fW \u00d7 Fv) \u00d7 b/2, 0)",
+        "M_net = max(" + formatNumber(results.mOverturn, 1) + " \u2212 (" + formatNumber(results.deadResist, 1) + " \u2212 " +
+          formatNumber(results.designUplift, 1) + ") \u00d7 " + formatNumber(inputs.baseDim / 2, 2) + ", 0) = " +
+          formatNumber(results.mNetOverturn, 1) + " lb-ft"
+      ));
+      if (results.anchorTensionStatus === "resolved") {
+        blocks.push(formulaHtml(
+          "Anchor tension including overturning (two rows s apart, n/2 per row, pivot on leeward row)",
+          "T = max(M_ot / s \u2212 (fD \u00d7 W \u2212 fW \u00d7 Fv) / 2, 0) / (n/2)",
+          "T = max(" + formatNumber(results.mOverturn, 1) + " / " + formatNumber(results.anchorSpacing, 2) + " \u2212 (" +
+            formatNumber(results.deadResist, 1) + " \u2212 " + formatNumber(results.designUplift, 1) + ") / 2, 0) / " +
+            (inputs.anchorCount / 2) + " = " + formatNumber(results.anchorTension, 1) + " lb"
+        ));
+      }
+
       formulaBlockEl.innerHTML = blocks.join("");
     }
 
@@ -1035,18 +1272,31 @@
         "Combination: " + results.combo.label + " (fD = " + results.combo.fD + ", fW = " + results.combo.fW + ")",
         "Design lateral = " + formatNumber(results.designLateral, 1) + " lb",
         "Design uplift  = " + formatNumber(results.designUplift, 1) + " lb",
+        "Uplift / stability / anchorage screened with: " + results.stabilityCombo.label + " (fD = " + results.stabilityCombo.fD +
+          ", fW = " + results.stabilityCombo.fW + ")",
         "Dead resistance fD x W = " + formatNumber(results.deadResist, 1) + " lb (W = " + formatNumber(inputs.weight, 0) + " lb)",
         "Net uplift = " + formatNumber(results.netUplift, 1) + " lb   Net download = " + formatNumber(results.netDownload, 1) + " lb",
         results.perAnchorShear === null
           ? "Anchors: none entered"
           : "Per anchor (n = " + inputs.anchorCount + "): shear = " + formatNumber(results.perAnchorShear, 1) +
-            " lb, direct tension = " + formatNumber(results.perAnchorTension, 1) + " lb",
+            " lb, direct tension (net uplift / n, EXCLUDES overturning) = " + formatNumber(results.perAnchorTension, 1) + " lb",
         "",
         "Overturning: M_ot = " + formatNumber(results.mOverturn, 1) + " lb-ft vs M_res = " +
           formatNumber(results.mResist, 1) + " lb-ft -> " + (results.overturnOk ? "OK without anchorage" : "ANCHORAGE REQUIRED"),
         "Sliding: demand = " + formatNumber(results.designLateral, 1) + " lb vs friction resistance = " +
-          formatNumber(results.slideResist, 1) + " lb -> " + (results.slideOk ? "OK without anchorage" : "ANCHORAGE REQUIRED")
+          formatNumber(results.slideResist, 1) + " lb -> " + (results.slideOk ? "OK without anchorage" : "ANCHORAGE REQUIRED"),
+        // R14-2
+        "Net overturning to anchorage: M_net = " + formatNumber(results.mNetOverturn, 1) + " lb-ft (about leeward base edge)",
+        results.anchorTensionStatus === "resolved"
+          ? "Anchor tension incl. overturning = " + formatNumber(results.anchorTension, 1) + " lb per anchor (two rows s = " +
+            formatNumber(results.anchorSpacing, 2) + " ft apart, n/2 per row, pivot on leeward row)"
+          : results.anchorTensionStatus === "unresolved"
+            ? "Anchor tension incl. overturning: NOT RESOLVED - enter anchor row spacing s (even n >= 2) or resolve from the anchor layout"
+            : "Anchor tension incl. overturning: none (no net overturning)"
       ];
+      if (results.selectedDownload !== null) {
+        lines.push("Net download under " + results.combo.label + " (information only) = " + formatNumber(results.selectedDownload, 1) + " lb");
+      }
       for (var i = 0; i < warnings.length; i++) {
         lines.push("NOTE: " + warnings[i]);
       }
@@ -1097,7 +1347,9 @@
         "<tr><th>Design lateral force</th><td>" + escapeHtml(designLateralValueEl.textContent) + "</td></tr>" +
         "<tr><th>Design uplift force</th><td>" + escapeHtml(designUpliftValueEl.textContent) + "</td></tr>" +
         "<tr><th>Net uplift</th><td>" + escapeHtml(netUpliftValueEl.textContent) + "</td></tr>" +
-        "<tr><th>Tension per anchor (overturning screening)</th><td>" + escapeHtml(perAnchorValueEl.textContent) + "</td></tr>" +
+        // R14-2: label now matches the value (same text as the on-screen KPI).
+        "<tr><th>Per-anchor shear / tension (incl. overturning)</th><td>" + escapeHtml(perAnchorValueEl.textContent) + "</td></tr>" +
+        "<tr><th>Net overturning to anchorage</th><td>" + escapeHtml(formatNumber(lastCalculation.results.mNetOverturn, 0) + " lb-ft") + "</td></tr>" +
         "</tbody></table>" +
         "<h2>Factors and Forces</h2><table><tbody>" + factorTableBodyEl.innerHTML + "</tbody></table>" +
         "<h2>Stability Screening (rigid body)</h2><table><tbody>" + stabilityTableBodyEl.innerHTML + "</tbody></table>" +
