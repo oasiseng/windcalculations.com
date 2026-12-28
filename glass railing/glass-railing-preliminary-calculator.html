@@ -254,13 +254,14 @@
     </div>
     <div class="row-3">
       <div class="field"><label>Plate t (in)</label><input type="number" id="f_plate_t" value="0.375" step="0.0625"></div>
-      <div class="field"><label>Plate eff. width (in)</label><input type="number" id="f_plate_b" value="4.0" step="0.25"></div>
+      <div class="field"><label>Plate width, whole tension row (in)</label><input type="number" id="f_plate_b" value="4.0" step="0.25"></div>
       <div class="field"><label>Plate arm (in)</label><input type="number" id="f_plate_arm" value="1.50" step="0.125"></div>
     </div>
     <div class="row-2">
       <div class="field"><label>Plate Fy (ksi)</label><input type="number" id="f_plate_Fy" value="35" step="1"></div>
       <div class="field"><label>Plate bend factor</label><input type="number" id="f_plate_fbCoeff" value="0.66" step="0.01"></div>
     </div>
+    <p class="hint" style="margin:0;">The plate is checked for the tension of the whole anchor row (all anchors in tension together) over this width. Do not enter a width per anchor. The 3/8 in example plate is too thin for the example loads.</p>
   </fieldset>
 
   <fieldset>
@@ -395,6 +396,8 @@
 //  4. No verdict on incomplete input (blank / zero geometry, lever arm, share factors, nt > n).
 //  5. The reduced ("triangular") post wind option is flagged; entered substrate and glazing notes
 //     are echoed in the results.
+//  6. The mounting plate takes the whole tension anchor row over the entered width (was one anchor),
+//     from its own governing load case. Post mode shows no plate check and raises no plate flag.
 // Not changed (PE REVIEW): wind pressure basis for building-mounted guards (Cf vs C&C), load
 // combinations, interaction exponent, glass design, welded / heat-affected base, post base plate.
 function rectTube(B,H,t){
@@ -684,10 +687,14 @@ function standoffDemand(c,d){
   const inter=Math.pow(Fcomb/allowFb,2)+Math.pow(Fv/allowFv,2);
   return {A,S,M:M_ecc,M_ecc,Pax,Fa,Fb,Fcomb,Fv,allowFb,allowFv,inter};
 }
+// The plate bends under the whole tension row (nt anchors, T each), so M = nt T x arm over the
+// full plate width. It used to take one anchor's T over the same width.
 function plateDemand(anchor,d){
   const allow=(d.plate_fbCoeff||0.66)*d.plate_Fy*1000;
-  const tReq=Math.sqrt(6*anchor.T*Math.max(0.01,d.plate_arm)/(Math.max(1,allow)*Math.max(0.1,d.plate_b)));
-  return {tReq,allow};
+  const nt=Math.max(1,Math.round(d.a_nt));
+  const Trow=nt*anchor.T, M=Trow*Math.max(0.01,d.plate_arm);
+  const tReq=Math.sqrt(6*Trow*Math.max(0.01,d.plate_arm)/(Math.max(1,allow)*Math.max(0.1,d.plate_b)));
+  return {tReq,allow,nt,Trow,M};
 }
 function computeGlassSupport(d,wind){
   const Wtrib=d.panelW/Math.max(1,d.supports);
@@ -712,7 +719,9 @@ function computeGlassSupport(d,wind){
   const govAnchor=cases.slice().sort((a,b)=>(b.anchor.hasCap?b.anchor.inter:b.anchor.demandScore)-(a.anchor.hasCap?a.anchor.inter:a.anchor.demandScore))[0];
   const govMoment=cases.slice().sort((a,b)=>b.M-a.M)[0];
   const govStand=cases.slice().sort((a,b)=>b.standoff.inter-a.standoff.inter)[0];
-  return {Wtrib,Wft,Hft,cases,govAnchor,govMoment,govStand};
+  // The largest anchor interaction can come from shear, so the plate takes its own governing case.
+  const govPlate=cases.slice().sort((a,b)=>b.plate.tReq-a.plate.tReq)[0];
+  return {Wtrib,Wft,Hft,cases,govAnchor,govMoment,govStand,govPlate};
 }
 function validSection(sec){
   return !!(sec && sec.A>0 && sec.I>0 && sec.Sb>0);
@@ -1114,7 +1123,7 @@ function renderChecked(){
     return;
   }
   const R=computeAll(d);
-  const w=R.wind, s=R.support, g=s.govAnchor, st=s.govStand;
+  const w=R.wind, s=R.support, g=s.govAnchor, st=s.govStand, gpl=s.govPlate;
   const ws=windSensitivityRows(d);
   // REVIEW 12: the governing anchor status is the worse of the glass-support demand and the
   // post-base demand. The post-base demand used to be dropped, so in post mode the anchor
@@ -1146,7 +1155,7 @@ function renderChecked(){
   if(R.post&&d.supportMode==='post'&&Math.abs(d.postL-s.Wtrib)>0.01*Math.max(d.postL,s.Wtrib))warns.push('Post spacing L ('+num(d.postL,1)+' in) differs from the glass tributary width B / supports ('+num(s.Wtrib,1)+' in). The anchor status uses the larger of the post-base and glass-support demands; confirm which geometry is intended.');
   if(R.bar&&d.barMode==='glass'&&!(d.barTrib>0))warns.push('Structural crossbar is selected but the glass wind tributary height is 0, so no wind is applied to the rail. Enter the tributary height of glass the rail supports.');
   if(R.post&&Math.round(d.windk)===3)warns.push('Reduced post wind moment selected: the full wind force is applied at H/3, which corresponds to pressure decreasing with height. This is not a uniform-pressure result and needs PE justification.');
-  if(g.plate.tReq>d.plate_t)warns.push('Mounting plate thickness is below calculated demand for the governing anchor tension.');
+  if(d.supportMode!=='post'&&gpl.plate.tReq>d.plate_t)warns.push('Mounting plate is too thin: '+num(gpl.plate.tReq,3)+' in needed for the whole tension row, '+num(d.plate_t,3)+' in provided. Use a thicker or wider plate, a shorter plate arm, or a larger tension lever arm.');
   if(d.supportMode!=='post' && (st.standoff.Fcomb>st.standoff.allowFb || st.standoff.Fv>st.standoff.allowFv))warns.push('Stand-off simplified combined axial/bending or shear check exceeds allowable. Use manufacturer capacity or revise stand-off geometry.');
   if(d.usePost&&!validSection(d.post_sec))warns.push('Post check is enabled, but no valid post section is selected.');
   if(d.useCrossbar&&!validSection(d.bar_sec))warns.push('Crossbar check is enabled, but no valid crossbar section is selected.');
@@ -1173,10 +1182,13 @@ function renderChecked(){
       '<tr><td class="lbl">Governing support case</td><td class="sym"></td><td class="eq">=</td><td class="val" colspan="2">'+esc(st.name)+'</td></tr>'+
       '<tr><td class="lbl">Axial from overturning</td><td class="sym">P=M/c</td><td class="eq">=</td><td class="val">'+num(st.standoff.Pax,0)+'</td><td class="unit">lb</td></tr>'+
       '<tr><td class="lbl">Stand-off moment</td><td class="sym">V e</td><td class="eq">=</td><td class="val">'+num(st.standoff.M,0)+'</td><td class="unit">in-lb</td></tr>'+
+      '<tr><td class="lbl">Governing plate case</td><td class="sym"></td><td class="eq">=</td><td class="val" colspan="2">'+esc(gpl.name)+'</td></tr>'+
+      '<tr><td class="lbl">Tension of the whole anchor row ('+gpl.plate.nt+' x '+num(gpl.anchor.T,0)+' lb)</td><td class="sym">nt T</td><td class="eq">=</td><td class="val">'+num(gpl.plate.Trow,0)+'</td><td class="unit">lb</td></tr>'+
+      '<tr><td class="lbl">Plate moment</td><td class="sym">nt T x arm</td><td class="eq">=</td><td class="val">'+num(gpl.plate.M,0)+'</td><td class="unit">in-lb</td></tr>'+
       '</table>'+
       checkLine('Stand-off combined normal F_a + F_b',st.standoff.Fcomb,st.standoff.allowFb,num(st.standoff.Fcomb,2)+' ksi',num(st.standoff.allowFb,1)+' ksi')+
       checkLine('Stand-off shear',st.standoff.Fv,st.standoff.allowFv,num(st.standoff.Fv,2)+' ksi',num(st.standoff.allowFv,1)+' ksi')+
-      checkLine('Mounting plate thickness (one anchor over the entered plate width)',g.plate.tReq,d.plate_t,num(g.plate.tReq,3)+' in','provided '+num(d.plate_t,3)+' in');
+      checkLine('Mounting plate thickness (whole tension row over the entered plate width)',gpl.plate.tReq,d.plate_t,num(gpl.plate.tReq,3)+' in','provided '+num(d.plate_t,3)+' in');
   document.getElementById('results').innerHTML=
     '<div class="results-shell">'+
       '<div class="web-hero"><h2>Preliminary Glass Railing Results</h2>'+

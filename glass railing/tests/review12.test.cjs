@@ -24,6 +24,7 @@ const { PASS, FAIL, DEMAND } = h;
 const near = (got, want, rel, what) =>
   assert.ok(Math.abs(got - want) <= rel * Math.max(1, Math.abs(want)), `${what}: got ${got}, expected ${want}`);
 const railLines = (c) => c.lines('results').filter((v) => /^Rail support anchor/.test(v.line));
+const plateLine = (c) => c.lines('results').find((v) => /Mounting plate thickness/.test(v.line));
 const postBaseLines = (c) => c.lines('results').filter((v) => /^Post base anchor/.test(v.line));
 
 // ---------------------------------------------------------------------------------------------
@@ -192,11 +193,15 @@ test('regression: if the calculation fails, the results say so and keep no earli
   assert.match(c.text('results'), /CALCULATION ERROR/);
   assert.equal(c.lines('results').length, 0, 'no status line from the earlier run may remain');
 });
-test('control: complete default inputs — 2 demand-only anchor lines and 3 stand-off / plate checks', () => {
+test('regression: complete default inputs — 2 demand-only anchor lines, 2 stand-off checks pass, the 3/8 in plate does not', () => {
   const c = h.load(TOOL);
   assert.equal(c.errors.length, 0);
   assert.equal(c.count('results', DEMAND), 2);
-  assert.equal(c.count('results', PASS), 3);
+  assert.equal(c.count('results', PASS), 2);
+  const plate = plateLine(c);
+  assert.equal(plate.verdict, FAIL, plate.line);
+  assert.match(plate.line, /0\.452 in/); assert.match(plate.line, /provided 0\.375 in/);
+  assert.match(c.text('warnBanner'), /Mounting plate is too thin: 0\.452 in needed for the whole tension row, 0\.375 in provided/);
   assert.doesNotMatch(c.text('results'), /INPUT INCOMPLETE|CALCULATION ERROR/);
 });
 
@@ -260,7 +265,58 @@ test('regression: guard post deflection uses the larger of 200 lb and 50 plf x p
   }
 });
 test('regression: a blank stand-off projection gives no verdict', () => { const c = h.load(TOOL); c.set('f_so_e', ''); mustBeBlocked(c, 'stand-off projection blank'); });
-test('regression: the mounting plate line says it takes one anchor over the entered width', () => {
+
+// ---------------------------------------------------------------------------------------------
+// 6. Mounting plate: bends under the whole tension row, not one anchor of it.
+//    Free body: row tension = M / a; plate moment = row tension x arm; t = sqrt(6 M / (Fb b)).
+// ---------------------------------------------------------------------------------------------
+const handPlate = (M, d) => Math.sqrt(6 * (M / d.a_sp) * d.plate_arm / (0.66 * d.plate_Fy * 1000 * d.plate_b));
+test('regression: plate thickness from the whole tension row — hand value 0.4517 in on the default page', () => {
+  const c = h.load(TOOL), p = c.compute().support.govPlate.plate;
+  near(p.Trow, 200 * 42 / 4, 1e-12, 'row tension = 8,400 / 4 = 2,100 lb');
+  near(p.M, 3150, 1e-12, 'plate moment = 2,100 x 1.5 (in-lb)');
+  near(p.tReq, Math.sqrt(6 * 3150 / (0.66 * 35000 * 4)), 1e-12, 'required thickness (in)');
+  assert.match(plateLine(c).line, /whole tension row over the entered plate width/);
+});
+test('regression: splitting the same row between more anchors does not thin the plate (1 to 4 in tension)', () => {
+  for (const nt of [1, 2, 3, 4]) {
+    const c = h.load(TOOL);
+    c.setMany({ f_a_n: 2 * nt, f_a_nt: nt });
+    near(c.compute().support.govPlate.plate.tReq, handPlate(8400, c.form()), 1e-9, `nt = ${nt}: required thickness (in)`);
+  }
+});
+test('regression: plate check against hand values over widths, arms, lever arms, strengths and all presets', () => {
+  for (const type of ['', 'presidential']) for (const b of [4, 6, 8, 12]) for (const arm of [1, 1.5, 3]) for (const sp of [3, 4, 8]) for (const Fy of [35, 50]) {
+    const c = h.load(TOOL);
+    if (type) c.set('f_type', type);
+    c.setMany({ f_plate_b: b, f_plate_arm: arm, f_a_sp: sp, f_plate_Fy: Fy });
+    const s = c.compute().support, want = handPlate(Math.max(...s.cases.map((k) => k.M)), c.form());
+    near(s.govPlate.plate.tReq, want, 1e-9, `${type || 'default'} b=${b} arm=${arm} a=${sp} Fy=${Fy}`);
+    assert.equal(plateLine(c).verdict, want <= 0.375 ? PASS : FAIL, plateLine(c).line);
+  }
+});
+test('control: a 1/2 in plate, or a 6 in wide 3/8 in plate, clears the default loads', () => {
+  for (const v of [{ f_plate_t: 0.5 }, { f_plate_b: 6 }]) {
+    const c = h.load(TOOL);
+    c.setMany(v);
+    assert.equal(plateLine(c).verdict, PASS, plateLine(c).line);
+    assert.doesNotMatch(c.text('warnBanner'), /Mounting plate/);
+  }
+});
+test('regression: the plate uses the largest overturning case even when shear governs the anchors', () => {
   const c = h.load(TOOL);
-  assert.match(c.lines('results').find((v) => /Mounting plate thickness/.test(v.line)).line, /one anchor over the entered plate width/);
+  // Wind has the larger force, the 200 lb load the larger moment; a weak shear capacity makes wind govern the anchors.
+  c.setMany({ f_V: 185, f_anchorSource: 'SYNTHETIC-TABLE-1', f_a_T: 100000, f_a_V: 500 });
+  const d = c.form(), s = c.compute().support;
+  assert.equal(s.govAnchor.kind, 'wind');
+  assert.match(s.govPlate.name, /200 lb/);
+  near(s.govPlate.plate.tReq, handPlate(200 * d.loadH, d), 1e-9, 'plate thickness from the 200 lb case (in)');
+  assert.ok(s.govPlate.plate.tReq > s.govAnchor.plate.tReq);
+  assert.match(plateLine(c).line, /0\.452 in/);
+});
+test('regression: post mode shows no plate check, so it raises no plate flag', () => {
+  const c = h.load(TOOL);
+  c.set('f_type', 'post'); c.set('f_plate_t', 0.1);
+  assert.equal(plateLine(c), undefined);
+  assert.doesNotMatch(c.text('warnBanner') + c.text('results'), /Mounting plate (is too thin|thickness)/);
 });

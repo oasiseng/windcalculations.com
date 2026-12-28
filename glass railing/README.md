@@ -21,7 +21,7 @@ For project-specific engineering, contact:
 - Wind pressure based on entered wind speed, exposure, elevation, and force coefficient.
 - Guardrail load cases: 50 plf, 200 lb concentrated load, and 50 lb infill load.
 - Stand-off barrel demand.
-- Mounting plate bending demand.
+- Mounting plate bending demand from the whole tension anchor row over the entered plate width.
 - Anchor demand compared to user-entered external capacity data.
 - Optional vertical post bending, shear, and deflection.
 - Optional grab rail bending, shear, and deflection.
